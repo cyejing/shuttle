@@ -69,6 +69,7 @@ mod tests {
             websocket: None,
             traffic_stats: None,
             masquerade: None,
+            hysteria2: None,
             rathole: Some(RatHole {
                 passwords: vec!["rathole-secret".to_string()],
                 password_hash: vec![crate::auth::sha224("rathole-secret")],

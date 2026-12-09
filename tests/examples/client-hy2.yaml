@@ -1,0 +1,14 @@
+server: 127.0.0.1:4985
+tls:
+  insecure: true
+  sni: localhost
+obfs:
+  type: salamander
+  salamander:
+    password: test-obfs
+proxy:
+  listen: 127.0.0.1:4083
+  auth: sQtfRnfhcNoZYZh1wY9u
+  mode: hysteria2
+proxy_list: target/hy2-proxy.txt
+direct_list: target/hy2-direct.txt

@@ -1,10 +1,19 @@
 server: localhost:4845 # 服务器地址
 tls:
   insecure: true # 不校验证书
+  # sni: example.com # 可选 指定 SNI
+  # ca: ca.pem # 可选 自定义 CA
+  # pin_sha256: "..." # 可选 固定服务端证书指纹
 proxy: 
   listen: 0.0.0.0:1082 # 本地代理地址
   auth: your_password
-  mode: trojan # 通信协议
+  mode: trojan # 通信协议 direct | trojan | websocket | hysteria2
+  mux: # 多路复用（兼容 sing-box multiplex/h2mux），trojan/websocket 生效，默认开启
+    enabled: true
+    padding: true
+    max_connections: 4
+    min_streams: 4
+    max_streams: 0
 
 # 连接配置（可选）
 connect_timeout: 3        # 连接超时时间（秒），默认 3

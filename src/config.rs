@@ -3,7 +3,8 @@ use std::fs::File;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use anyhow::Context;
+use anyhow::{Context, anyhow};
+use borer_core::{masquerade::Masquerade, mux, tls::TlsClientOptions};
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
 
@@ -34,6 +35,8 @@ pub struct ClientConfig {
     pub server: String,
     pub proxy: Option<ProxyConfig>,
     pub tls: Option<ClientTlsConfig>,
+    /// Hysteria 2 obfuscation, must match the server.
+    pub obfs: Option<ObfsConfig>,
     pub hole: Option<HoleConfig>,
     #[serde(default = "default_connect_timeout")]
     pub connect_timeout: u64,
@@ -60,6 +63,19 @@ impl ClientConfig {
     pub fn insecure(&self) -> bool {
         self.tls.as_ref().is_none_or(|t| t.insecure)
     }
+    /// TLS options for connections to `server`.
+    #[must_use]
+    pub fn tls_options(&self) -> TlsClientOptions {
+        let tls = self.tls.clone().unwrap_or_default();
+        TlsClientOptions {
+            insecure: self.insecure(),
+            sni: tls.sni,
+            ca: tls.ca,
+            pin_sha256: tls.pin_sha256,
+            alpn: Vec::new(),
+        }
+    }
+
     #[must_use]
     pub fn get_proxy(&self) -> Option<(String, ProxyMode)> {
         self.proxy
@@ -107,7 +123,11 @@ pub struct ProxyConfig {
     pub auth: String,
     #[serde(skip)]
     pub auth_hash: Option<String>,
+    #[serde(default)]
     pub mode: ProxyMode,
+    /// Stream multiplexing for `trojan` and `websocket` modes (enabled by default).
+    #[serde(default)]
+    pub mux: MuxConfig,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +139,83 @@ pub enum ProxyMode {
     Trojan,
     #[serde(alias = "websocket")]
     Websocket,
+    #[serde(alias = "hysteria2", alias = "hy2")]
+    Hysteria2,
+}
+
+/// sing-mux compatible multiplexing, configured like sing-box `multiplex`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MuxConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub padding: bool,
+    #[serde(default = "default_mux_max_connections", alias = "maxConnections")]
+    pub max_connections: usize,
+    #[serde(default = "default_mux_min_streams", alias = "minStreams")]
+    pub min_streams: usize,
+    /// Maximum streams per connection; 0 means use `max_connections`/`min_streams`.
+    #[serde(default, alias = "maxStreams")]
+    pub max_streams: usize,
+}
+
+impl Default for MuxConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            padding: true,
+            max_connections: default_mux_max_connections(),
+            min_streams: default_mux_min_streams(),
+            max_streams: 0,
+        }
+    }
+}
+
+impl From<&MuxConfig> for mux::MuxConfig {
+    fn from(c: &MuxConfig) -> Self {
+        Self {
+            max_connections: c.max_connections,
+            min_streams: c.min_streams,
+            max_streams: c.max_streams,
+            padding: c.padding,
+        }
+    }
+}
+
+fn default_mux_max_connections() -> usize {
+    4
+}
+
+fn default_mux_min_streams() -> usize {
+    4
+}
+
+/// Hysteria 2 obfuscation settings.
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObfsConfig {
+    #[serde(alias = "type", default)]
+    pub obfs_type: String,
+    pub salamander: Option<SalamanderConfig>,
+}
+
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SalamanderConfig {
+    pub password: String,
+}
+
+impl ObfsConfig {
+    /// The Salamander password, or `None` when obfuscation is disabled.
+    pub fn salamander_password(&self) -> anyhow::Result<Option<String>> {
+        match self.obfs_type.as_str() {
+            "" | "plain" => Ok(None),
+            "salamander" => self
+                .salamander
+                .as_ref()
+                .map(|s| Some(s.password.clone()))
+                .ok_or_else(|| anyhow!("obfs.salamander.password is required")),
+            other => Err(anyhow!("unsupported obfs type {other}")),
+        }
+    }
 }
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
@@ -126,7 +223,10 @@ pub struct ClientTlsConfig {
     pub sni: Option<String>,
     #[serde(default = "default_true")]
     pub insecure: bool,
+    /// Hex SHA-256 of the server certificate.
+    #[serde(alias = "pinSHA256")]
     pub pin_sha256: Option<String>,
+    /// PEM CA bundle used to verify the server.
     pub ca: Option<String>,
 }
 
@@ -140,8 +240,19 @@ pub struct ServerConfig {
     pub websocket: Option<WebSocketConfig>,
     pub traffic_stats: Option<TrafficStstsConfig>,
     pub masquerade: Option<MasqueradeConfig>,
+    pub hysteria2: Option<Hysteria2Config>,
 
     pub rathole: Option<RatHole>,
+}
+
+/// Hysteria 2 listener; reuses the server `tls`, `auth` and `masquerade`.
+#[derive(Default, Debug, Clone, Serialize, Deserialize)]
+pub struct Hysteria2Config {
+    /// UDP listen address, may share the port number of the TCP `listen`.
+    pub listen: String,
+    pub obfs: Option<ObfsConfig>,
+    #[serde(default, alias = "disableUDP")]
+    pub disable_udp: bool,
 }
 
 impl ServerConfig {
@@ -203,11 +314,11 @@ pub struct TrafficStstsConfig {
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct MasqueradeConfig {
-    #[serde(alias = "type")]
+    #[serde(alias = "type", default)]
     pub masquerade_type: String,
     pub file: Option<MasqueradeFileConfig>,
     pub proxy: Option<MasqueradeProxyConfig>,
-    pub body: Option<String>,
+    pub string: Option<MasqueradeStringConfig>,
 }
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
@@ -218,9 +329,66 @@ pub struct MasqueradeFileConfig {
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct MasqueradeProxyConfig {
     pub url: String,
-    pub rewrite_host: Option<String>,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_true", alias = "rewriteHost")]
+    pub rewrite_host: bool,
+    #[serde(default)]
     pub insecure: bool,
+}
+
+#[derive(Default, Debug, Clone, Serialize, Deserialize)]
+pub struct MasqueradeStringConfig {
+    pub content: String,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    #[serde(default = "default_status_code", alias = "statusCode")]
+    pub status_code: u16,
+}
+
+fn default_status_code() -> u16 {
+    200
+}
+
+impl MasqueradeConfig {
+    /// Build the masquerade handler described by this config.
+    pub fn build(&self) -> anyhow::Result<Masquerade> {
+        match self.masquerade_type.as_str() {
+            "" | "404" => Ok(Masquerade::NotFound),
+            "string" => {
+                let c = self
+                    .string
+                    .as_ref()
+                    .context("masquerade.string is required")?;
+                Ok(Masquerade::String {
+                    content: c.content.clone(),
+                    headers: c.headers.clone(),
+                    status_code: c.status_code,
+                })
+            }
+            "file" => {
+                let c = self.file.as_ref().context("masquerade.file is required")?;
+                let dir = PathBuf::from(&c.dir);
+                if !dir.is_dir() {
+                    return Err(anyhow!("masquerade.file.dir {} is not a directory", c.dir));
+                }
+                Ok(Masquerade::File { dir })
+            }
+            "proxy" => {
+                let c = self
+                    .proxy
+                    .as_ref()
+                    .context("masquerade.proxy is required")?;
+                Masquerade::proxy(&c.url, c.rewrite_host, c.insecure)
+            }
+            other => Err(anyhow!("unsupported masquerade type {other}")),
+        }
+    }
+}
+
+/// Build the configured masquerade, defaulting to a 404 page.
+pub fn build_masquerade(config: &Option<MasqueradeConfig>) -> anyhow::Result<Masquerade> {
+    config
+        .as_ref()
+        .map_or(Ok(Masquerade::NotFound), MasqueradeConfig::build)
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

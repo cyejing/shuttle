@@ -1,0 +1,13 @@
+server: localhost:4845 # Hysteria 2 服务端 UDP 地址
+tls:
+  insecure: true # 不校验证书
+  # sni: example.com
+  # pin_sha256: "..."
+# obfs: # 与服务端一致
+#   type: salamander
+#   salamander:
+#     password: your_obfs_password
+proxy:
+  listen: 0.0.0.0:1083 # 本地 socks5/http 代理地址
+  auth: your_password # 服务端 auth.password；userpass 模式填 user:pass
+  mode: hysteria2

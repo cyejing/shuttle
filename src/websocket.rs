@@ -4,7 +4,7 @@ use anyhow::Context;
 use axum::{
     Router,
     extract::{
-        State, WebSocketUpgrade,
+        ConnectInfo, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
     http::{StatusCode, header},
@@ -27,7 +27,11 @@ use tokio::{
 };
 use tracing::{Instrument, debug, error, info, info_span, warn};
 
-use crate::{auth::AuthHandler, config::ServerConfig, setup::gen_conn_id};
+use crate::{
+    auth::{AuthHandler, Credential},
+    config::ServerConfig,
+    setup::gen_conn_id,
+};
 use axum_server::tls_rustls::RustlsConfig;
 
 #[derive(Clone)]
@@ -36,7 +40,7 @@ struct AppState {
 }
 
 pub async fn start_websocket(addr: &str, config: &ServerConfig) -> anyhow::Result<()> {
-    let state = create_state(config);
+    let state = create_state(config)?;
     let router = Router::new()
         .route("/clients", get(websocket_handler))
         .route("/fly", get(fly_handler))
@@ -59,11 +63,11 @@ pub async fn start_websocket(addr: &str, config: &ServerConfig) -> anyhow::Resul
     tokio::spawn(async move {
         let serve_result = match tls_config {
             Some(tc) => axum_server::bind_rustls(addr, tc)
-                .serve(router.into_make_service())
+                .serve(router.into_make_service_with_connect_info::<SocketAddr>())
                 .await
                 .map_err(anyhow::Error::from),
             None => axum_server::bind(addr)
-                .serve(router.into_make_service())
+                .serve(router.into_make_service_with_connect_info::<SocketAddr>())
                 .await
                 .map_err(anyhow::Error::from),
         };
@@ -75,25 +79,34 @@ pub async fn start_websocket(addr: &str, config: &ServerConfig) -> anyhow::Resul
     Ok(())
 }
 
-fn create_state(config: &ServerConfig) -> AppState {
+fn create_state(config: &ServerConfig) -> anyhow::Result<AppState> {
     let auth_handler = AuthHandler::new(&config.auth);
-    AppState {
+    auth_handler.validate()?;
+    Ok(AppState {
         auth_handler: Arc::new(auth_handler),
-    }
+    })
 }
 
-async fn fly_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
+async fn fly_handler(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+) -> impl IntoResponse {
     let span = info_span!("conn", id = %gen_conn_id(), transport = "websocket");
-    ws.on_upgrade(|socket| fly(socket, state).instrument(span))
+    ws.on_upgrade(move |socket| fly(socket, state, peer).instrument(span))
 }
 
-async fn fly(mut stream: WebSocket, state: AppState) {
+async fn fly(mut stream: WebSocket, state: AppState, peer: SocketAddr) {
     if let Some(Ok(Message::Binary(buf))) = stream.recv().await {
         let mut r = Cursor::new(buf);
         match trojan::Request::read_from(&mut r).await {
             Ok(req) => {
                 let addr = req.address.clone();
-                if let Some(user) = state.auth_handler.auth(&req.hash) {
+                if let Some(user) = state
+                    .auth_handler
+                    .auth(peer, Credential::TrojanHash(&req.hash))
+                    .await
+                {
                     let padding = req.is_padding();
                     if padding {
                         let buf = Padding::default().rand_buf();
@@ -103,11 +116,23 @@ async fn fly(mut stream: WebSocket, state: AppState) {
                     info!(padding, target_addr = %addr, user = %user, "trojan websocket connect");
 
                     let ws = AxumWebSocketCopyStream::new(stream);
+                    if borer_core::mux::is_mux_address(&addr) {
+                        // Bytes already received after the request header belong to the mux session.
+                        let rest = r.get_ref()[r.position() as usize..].to_vec();
+                        let ws =
+                            borer_core::stream::peekable::PeekableStream::with_prefix(ws, rest);
+                        if let Err(e) =
+                            borer_core::mux::serve_mux(ws, user, req.hash, peer.to_string()).await
+                        {
+                            debug!(error = ?e, "websocket mux session ended");
+                        }
+                        return;
+                    }
                     let mut stats_stream = StatsStream::new(
                         ws,
                         user,
                         req.hash,
-                        "unknown".to_string(),
+                        peer.to_string(),
                         addr.to_string(),
                         padding,
                     );

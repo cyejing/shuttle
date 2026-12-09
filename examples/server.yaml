@@ -4,19 +4,37 @@ tls:
   cert: examples/server.crt # 最好使用正式域名证书的方式
   key: examples/server.key # 最好使用正式域名证书的方式
 auth:
-  type: password
+  type: password # password | userpass | http | command
   password: your_password # 修改为复杂密码
   userpass: # 可选 多用户和密码的方式
     user1: pass1
     user2: pass2
     user3: pass3
+  # http: # type: http 时使用，POST {"addr","auth","tx"}，返回 {"ok":true,"id":"user"}
+  #   url: http://127.0.0.1:8080/auth
+  #   insecure: false
+  # command: /etc/shuttle/auth.sh # type: command 时使用，参数 addr auth tx，退出码 0 为通过，stdout 为用户 id
 websocket:
   listen: 0.0.0.0:4846 # 可选 开启 websocket 的方式，可以填充 header 避免特征检测
 traffic_stats: # 可选 查看流量统计
   listen: 127.0.0.1:4900
   secret: your_secret
-masquerade: # 伪装 http 请求返回内容
-  type: string
+hysteria2: # 可选 开启 Hysteria 2 (QUIC/UDP)，复用上面的 tls、auth、masquerade
+  listen: 0.0.0.0:4845 # UDP 端口，可与 TCP listen 相同
+  # obfs: # 可选 Salamander 混淆，客户端需一致；开启后不再是标准 HTTP/3 流量
+  #   type: salamander
+  #   salamander:
+  #     password: your_obfs_password
+  # disable_udp: false
+masquerade: # 伪装：非代理流量按普通网站响应（TCP 与 Hysteria 2 共用）
+  # type: proxy # 反向代理到一个真实网站（推荐）
+  # proxy:
+  #   url: https://news.ycombinator.com/
+  #   rewrite_host: true
+  # type: file # 静态文件目录
+  # file:
+  #   dir: /www/masq
+  type: string # 固定内容
   string:
     content: hello stupid world
     headers:
