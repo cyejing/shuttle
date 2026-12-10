@@ -8,18 +8,18 @@ publish = false
 borer-core = { path = "../borer-core" }
 
 [dependencies]
-borer-core = { version="0.6.0", features=["app"] }
+borer-core = { version="0.6.0" }
+# The borer client/server (config, auth, logging, listeners) as a library.
+borer-cli = { path = "../borer-cli" }
 
 anyhow = "1"
 async-trait = "0.1"
 bytes = { version = "1", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["derive"] }
-dashmap = "6"
-rand = "0.9"
+futures = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"
 tokio = { version = "1", features = ["full"] }
-tokio-rustls = "0.26"
 tracing = "0.1"
 
 [dev-dependencies]

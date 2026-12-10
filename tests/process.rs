@@ -166,18 +166,18 @@ fn shuttle_binary_runs_proxy_and_tunnel() {
 }
 
 #[test]
-fn legacy_config_is_rejected_with_migration_hint() {
+fn invalid_config_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
-        dir.path().join("old.yaml"),
-        "server: a:1\nhole: {auth: x, holes: []}\n",
+        dir.path().join("bad.yaml"),
+        "server: a:1\nrathole: {services: {ssh: {token: t, local_addr: x, bind_addr: y}}}\n",
     )
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_shuttle"))
-        .args(["check", "client", "-c", "old.yaml"])
+        .args(["check", "client", "-c", "bad.yaml"])
         .current_dir(dir.path())
         .output()
         .unwrap();
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("rathole.services"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("bind_addr"));
 }

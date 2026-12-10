@@ -1,18 +1,12 @@
-# 内网穿透客户端：运行在内网机器上，把本地服务暴露到服务端的 bind_addr。
-# 控制通道和数据通道都走 server 的 TLS 端口。
-server: localhost:4845
-tls:
-  insecure: true
+# 内网穿透客户端：运行在内网机器上，把本地服务暴露到服务端声明的 bind_addr。
+# 控制通道和数据通道都走 server 的 TLS 端口；TCP/UDP 类型由服务端决定。
+server: example.com:443
 rathole:
-  # default_token: shared_secret
-  heartbeat_timeout: 40 # 多少秒收不到心跳就重连，需大于服务端 heartbeat_interval；0 表示关闭
-  retry_interval: 1 # 首次重连间隔（秒），之后指数退避，最长 60 秒
-  services: # 服务名必须和服务端一致
+  services: # 服务名和 token 必须与服务端一致
     ssh:
       token: your_ssh_token
       local_addr: 127.0.0.1:22 # 被穿透的内网服务
     # dns:
-    #   type: udp
     #   token: your_dns_token
     #   local_addr: 127.0.0.1:53
 # 同时作为代理客户端时，加上 proxy 块即可（见 client.yaml）

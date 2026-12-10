@@ -1,99 +1,134 @@
 //! Server side of the NAT traversal tunnel.
 //!
-//! For every service the server listens on `bind_addr`. A visitor connection
-//! is parked while the server asks the service's client (over its control
-//! channel) to open a data channel; the data channel is then spliced to the
-//! visitor. Control and data channels arrive on the shared TLS port through
-//! [`borer_core::app::Inbound`].
+//! For every service the server listens on `bind_addr` and keeps a pool of
+//! data channels the client opened in advance. A visitor takes a parked
+//! channel, the server writes [`DataChannelCmd`] on it and splices the two,
+//! so no TLS handshake sits between the visitor and the first byte. Control
+//! and data channels arrive on the shared TLS port through
+//! [`borer_core::server::Inbound`].
 
 use std::{
     collections::HashMap,
     net::SocketAddr,
-    sync::Arc,
-    time::{Duration, Instant},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
 };
 
-use anyhow::{Context as _, anyhow, bail};
+use anyhow::{Context as _, bail};
 use async_trait::async_trait;
 use borer_core::{
-    app::{Inbound, InboundStream},
-    proto::trojan::udp as frame,
-    stream::relay::relay,
-    udp::UdpPacket,
+    Address, AsyncStream,
+    common::{
+        relay::relay,
+        udp::{MAX_UDP_PAYLOAD, UdpPacket},
+    },
+    protocol::trojan::udp as frame,
+    server::Inbound,
 };
-use dashmap::DashMap;
+use futures::FutureExt as _;
 use tokio::{
-    io::{AsyncWriteExt as _, ReadHalf, WriteHalf},
+    io::{AsyncReadExt as _, AsyncWriteExt as _, ReadHalf, WriteHalf},
     net::{TcpListener, UdpSocket},
-    sync::{Mutex, mpsc, oneshot},
+    sync::{Mutex, mpsc},
     task::JoinHandle,
 };
 use tracing::{Instrument as _, debug, info, info_span, warn};
 
 use super::{
     config::{RatholeServerConfig, Service, ServiceType},
-    protocol::{self, ControlMsg},
+    protocol::{self, ControlMsg, DataChannelCmd},
 };
 
-/// How long a visitor waits for the client to open a data channel.
+/// How long a visitor waits for a data channel.
 const DATA_CHANNEL_TIMEOUT: Duration = Duration::from_secs(10);
-/// UDP visitors without traffic for this long are forgotten.
-const UDP_SESSION_TIMEOUT: Duration = Duration::from_secs(60);
+/// Control channel heartbeat; clients reconnect after 40 s of silence.
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
+/// Parked data channels the client keeps per service.
+const TCP_POOL_SIZE: u8 = 8;
+const UDP_POOL_SIZE: u8 = 1;
+
+type Channel = Box<dyn AsyncStream>;
 
 /// Live state of one service.
 struct ServiceState {
-    service: Service<String>,
-    /// Sender of the current control channel, if a client is connected.
-    control: Mutex<Option<(u64, mpsc::Sender<ControlMsg>)>>,
-    next_control_id: std::sync::atomic::AtomicU64,
+    service: Service,
+    /// The connected client's control channel, newest client wins.
+    control: std::sync::Mutex<Option<(u64, mpsc::Sender<ControlMsg>)>>,
+    next_control_id: AtomicU64,
+    pool_tx: mpsc::Sender<Channel>,
+    pool_rx: Mutex<mpsc::Receiver<Channel>>,
 }
 
 impl ServiceState {
-    async fn request_data_channel(
-        &self,
-        pending: &DashMap<String, PendingChannel>,
-    ) -> anyhow::Result<oneshot::Receiver<InboundStream>> {
-        let control = self
-            .control
-            .lock()
-            .await
-            .as_ref()
-            .map(|(_, tx)| tx.clone())
-            .ok_or_else(|| anyhow!("no client connected"))?;
-        let id = protocol::new_channel_id();
-        let (tx, rx) = oneshot::channel();
-        pending.insert(
-            id.clone(),
-            PendingChannel {
-                service: self.service.name.clone(),
-                created: Instant::now(),
-                tx,
-            },
-        );
-        if control
-            .send(ControlMsg::CreateDataChannel { id: id.clone() })
-            .await
-            .is_err()
-        {
-            pending.remove(&id);
-            bail!("control channel closed");
+    fn new(service: Service) -> Self {
+        let size = pool_size(service.service_type) as usize;
+        // Room for the steady pool plus channels opened on demand.
+        let (pool_tx, pool_rx) = mpsc::channel(size * 4);
+        Self {
+            service,
+            control: std::sync::Mutex::new(None),
+            next_control_id: AtomicU64::new(0),
+            pool_tx,
+            pool_rx: Mutex::new(pool_rx),
         }
-        Ok(rx)
+    }
+
+    fn control(&self) -> Option<mpsc::Sender<ControlMsg>> {
+        let control = self.control.lock().ok()?;
+        control.as_ref().map(|(_, tx)| tx.clone())
+    }
+
+    /// Take a live parked data channel and start it with `cmd`.
+    async fn take_channel(&self, cmd: DataChannelCmd) -> anyhow::Result<Channel> {
+        let mut pool = self.pool_rx.lock().await;
+        loop {
+            let mut channel = match pool.try_recv() {
+                Ok(c) => c,
+                Err(_) => {
+                    // Pool exhausted (burst of visitors): ask for one more.
+                    let control = self.control().context("no client connected")?;
+                    let _ = control.try_send(ControlMsg::CreateDataChannel);
+                    tokio::time::timeout(DATA_CHANNEL_TIMEOUT, pool.recv())
+                        .await
+                        .context("client did not open a data channel in time")?
+                        .context("data channel pool closed")?
+                }
+            };
+            if !is_alive(&mut channel) {
+                debug!("skipping closed data channel");
+                continue;
+            }
+            match cmd.write_to(&mut channel).await {
+                Ok(()) => return Ok(channel),
+                Err(e) => debug!("skipping broken data channel: {e:#}"),
+            }
+        }
     }
 }
 
-struct PendingChannel {
-    service: String,
-    created: Instant,
-    tx: oneshot::Sender<InboundStream>,
+fn pool_size(service_type: ServiceType) -> u8 {
+    match service_type {
+        ServiceType::Tcp => TCP_POOL_SIZE,
+        ServiceType::Udp => UDP_POOL_SIZE,
+    }
+}
+
+/// A parked channel must have nothing to read: EOF or data means the client
+/// closed it (it recycles idle channels) or broke the protocol.
+fn is_alive(channel: &mut Channel) -> bool {
+    let mut probe = [0u8; 1];
+    channel.read(&mut probe).now_or_never().is_none()
 }
 
 /// The tunnel server: owns the service listeners and routes channels.
 pub struct TunnelServer {
     /// Control channel head -> service.
-    services: HashMap<String, Arc<ServiceState>>,
-    pending: Arc<DashMap<String, PendingChannel>>,
-    heartbeat: Option<Duration>,
+    control_heads: HashMap<String, Arc<ServiceState>>,
+    /// Data channel head -> service.
+    data_heads: HashMap<String, Arc<ServiceState>>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -108,136 +143,117 @@ impl Drop for TunnelServer {
 impl TunnelServer {
     /// Bind every service listener.
     pub async fn start(config: &RatholeServerConfig) -> anyhow::Result<Arc<Self>> {
-        let pending: Arc<DashMap<String, PendingChannel>> = Arc::new(DashMap::new());
-        let mut services = HashMap::new();
+        let mut control_heads = HashMap::new();
+        let mut data_heads = HashMap::new();
         let mut tasks = Vec::new();
 
         for service in config.services()? {
-            let head = protocol::service_head(&service.name, &service.token);
-            let state = Arc::new(ServiceState {
-                service: service.clone(),
-                control: Mutex::new(None),
-                next_control_id: Default::default(),
-            });
+            let state = Arc::new(ServiceState::new(service.clone()));
             let span = info_span!("rathole", service = %service.name);
+            let bind_failed =
+                || format!("bind service {} on {} failed", service.name, service.addr);
             let task = match service.service_type {
                 ServiceType::Tcp => {
-                    let listener = TcpListener::bind(&service.addr).await.with_context(|| {
-                        format!("bind service {} on {} failed", service.name, service.addr)
-                    })?;
+                    let listener = TcpListener::bind(&service.addr)
+                        .await
+                        .with_context(bind_failed)?;
                     info!(service = %service.name, bind = %listener.local_addr()?, "rathole tcp service up");
-                    tokio::spawn(
-                        serve_tcp(listener, state.clone(), pending.clone()).instrument(span),
-                    )
+                    tokio::spawn(serve_tcp(listener, state.clone()).instrument(span))
                 }
                 ServiceType::Udp => {
-                    let socket = UdpSocket::bind(&service.addr).await.with_context(|| {
-                        format!("bind service {} on {} failed", service.name, service.addr)
-                    })?;
+                    let socket = UdpSocket::bind(&service.addr)
+                        .await
+                        .with_context(bind_failed)?;
                     info!(service = %service.name, bind = %socket.local_addr()?, "rathole udp service up");
-                    tokio::spawn(
-                        serve_udp(Arc::new(socket), state.clone(), pending.clone())
-                            .instrument(span),
-                    )
+                    tokio::spawn(serve_udp(Arc::new(socket), state.clone()).instrument(span))
                 }
             };
             tasks.push(task);
-            services.insert(head, state);
+            control_heads.insert(
+                protocol::control_head(&service.name, &service.token),
+                state.clone(),
+            );
+            data_heads.insert(protocol::data_head(&service.name, &service.token), state);
         }
 
-        // Drop data channel requests the client never answered.
-        let gc = pending.clone();
-        tasks.push(tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(DATA_CHANNEL_TIMEOUT).await;
-                gc.retain(|_, p| p.created.elapsed() < DATA_CHANNEL_TIMEOUT * 2);
-            }
-        }));
-
         Ok(Arc::new(Self {
-            services,
-            pending,
-            heartbeat: config.heartbeat_interval(),
+            control_heads,
+            data_heads,
             tasks,
         }))
     }
 
-    /// Wrap as an inbound for [`borer_core::app::start_server`].
+    /// Wrap as an inbound for the shared TLS port.
     pub fn inbound(self: &Arc<Self>) -> Arc<dyn Inbound> {
         Arc::new(TunnelInbound(self.clone()))
     }
+}
 
-    async fn serve_control(
-        &self,
-        state: Arc<ServiceState>,
-        stream: InboundStream,
-        peer: SocketAddr,
-    ) -> anyhow::Result<()> {
-        let (tx, mut rx) = mpsc::channel::<ControlMsg>(64);
-        let id = state
-            .next_control_id
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if let Some((_, old)) = state.control.lock().await.replace((id, tx)) {
-            // The newest client wins, like rathole: tell the old one to stop.
-            let _ = old
-                .send(ControlMsg::Error {
-                    message: "replaced by a new client".into(),
-                })
-                .await;
-        }
-        info!(service = %state.service.name, %peer, "rathole client connected");
+async fn serve_control(
+    state: Arc<ServiceState>,
+    stream: Channel,
+    peer: SocketAddr,
+) -> anyhow::Result<()> {
+    let (tx, mut rx) = mpsc::channel::<ControlMsg>(64);
+    let id = state.next_control_id.fetch_add(1, Ordering::Relaxed);
+    let old = state
+        .control
+        .lock()
+        .ok()
+        .and_then(|mut c| c.replace((id, tx)));
+    if let Some((_, old)) = old {
+        // The newest client wins, like rathole: tell the old one to stop.
+        let _ = old.try_send(ControlMsg::Error {
+            message: "replaced by a new client".into(),
+        });
+    }
+    info!(%peer, "rathole client connected");
 
-        let (mut reader, mut writer) = tokio::io::split(stream);
-        ControlMsg::Hello {
-            version: protocol::PROTOCOL_VERSION,
-            service: state.service.name.clone(),
-        }
-        .write_to(&mut writer)
-        .await?;
+    let (mut reader, mut writer) = tokio::io::split(stream);
+    ControlMsg::Hello {
+        version: protocol::PROTOCOL_VERSION,
+        service: state.service.name.clone(),
+        pool: pool_size(state.service.service_type),
+    }
+    .write_to(&mut writer)
+    .await?;
 
-        let heartbeat = self.heartbeat;
-        let writer_task = async move {
-            let mut ticker = heartbeat.map(tokio::time::interval);
-            loop {
-                let msg = match &mut ticker {
-                    Some(t) => tokio::select! {
-                        m = rx.recv() => m,
-                        _ = t.tick() => Some(ControlMsg::Heartbeat),
-                    },
-                    None => rx.recv().await,
-                };
-                let Some(msg) = msg else {
-                    return anyhow::Ok(());
-                };
-                let fatal = matches!(msg, ControlMsg::Error { .. });
-                msg.write_to(&mut writer).await?;
-                if fatal {
-                    return Ok(());
-                }
+    let writer_task = async move {
+        let mut ticker = tokio::time::interval(HEARTBEAT_INTERVAL);
+        ticker.tick().await;
+        loop {
+            let msg = tokio::select! {
+                m = rx.recv() => m,
+                _ = ticker.tick() => Some(ControlMsg::Heartbeat),
+            };
+            let Some(msg) = msg else {
+                return anyhow::Ok(());
+            };
+            let fatal = matches!(msg, ControlMsg::Error { .. });
+            msg.write_to(&mut writer).await?;
+            if fatal {
+                return Ok(());
             }
-        };
-        // The client never sends on the control channel; reading only detects close.
-        let reader_task = async move {
-            let mut sink = [0u8; 64];
-            loop {
-                let n = tokio::io::AsyncReadExt::read(&mut reader, &mut sink).await?;
-                if n == 0 {
-                    return anyhow::Ok(());
-                }
-            }
-        };
-        let result = tokio::select! {
-            r = writer_task => r,
-            r = reader_task => r,
-        };
+        }
+    };
+    // The client never sends on the control channel; reading only detects close.
+    let reader_task = async move {
+        let mut sink = [0u8; 64];
+        while reader.read(&mut sink).await? > 0 {}
+        anyhow::Ok(())
+    };
+    let result = tokio::select! {
+        r = writer_task => r,
+        r = reader_task => r,
+    };
 
-        let mut current = state.control.lock().await;
+    if let Ok(mut current) = state.control.lock() {
         if current.as_ref().is_some_and(|(cid, _)| *cid == id) {
             *current = None;
         }
-        info!(service = %state.service.name, %peer, "rathole client disconnected");
-        result
     }
+    info!(%peer, "rathole client disconnected");
+    result
 }
 
 struct TunnelInbound(Arc<TunnelServer>);
@@ -245,30 +261,28 @@ struct TunnelInbound(Arc<TunnelServer>);
 #[async_trait]
 impl Inbound for TunnelInbound {
     fn accepts(&self, head: &str) -> bool {
-        self.0.services.contains_key(head) || self.0.pending.contains_key(head)
+        self.0.control_heads.contains_key(head) || self.0.data_heads.contains_key(head)
     }
 
-    async fn serve(&self, mut stream: InboundStream, peer: SocketAddr) -> anyhow::Result<()> {
+    async fn serve(&self, mut stream: Channel, peer: SocketAddr) -> anyhow::Result<()> {
         let head = protocol::read_head(&mut stream).await?;
-        if let Some(state) = self.0.services.get(&head) {
-            return self.0.serve_control(state.clone(), stream, peer).await;
+        if let Some(state) = self.0.control_heads.get(&head) {
+            let span = info_span!("rathole", service = %state.service.name);
+            return serve_control(state.clone(), stream, peer)
+                .instrument(span)
+                .await;
         }
-        let Some((_, pending)) = self.0.pending.remove(&head) else {
-            bail!("unknown or expired data channel");
+        let Some(state) = self.0.data_heads.get(&head) else {
+            bail!("unknown rathole head");
         };
-        debug!(service = %pending.service, %peer, "rathole data channel opened");
-        pending
-            .tx
-            .send(stream)
-            .map_err(|_| anyhow!("visitor left before the data channel arrived"))
+        if state.pool_tx.try_send(stream).is_err() {
+            debug!(service = %state.service.name, "data channel pool full, dropping");
+        }
+        Ok(())
     }
 }
 
-async fn serve_tcp(
-    listener: TcpListener,
-    state: Arc<ServiceState>,
-    pending: Arc<DashMap<String, PendingChannel>>,
-) {
+async fn serve_tcp(listener: TcpListener, state: Arc<ServiceState>) {
     loop {
         let (mut visitor, peer) = match listener.accept().await {
             Ok(v) => v,
@@ -280,27 +294,19 @@ async fn serve_tcp(
         };
         let _ = visitor.set_nodelay(true);
         let state = state.clone();
-        let pending = pending.clone();
         tokio::spawn(
             async move {
-                let channel = async {
-                    let rx = state.request_data_channel(&pending).await?;
-                    tokio::time::timeout(DATA_CHANNEL_TIMEOUT, rx)
-                        .await
-                        .context("client did not open a data channel in time")?
-                        .context("data channel request dropped")
-                };
-                let mut channel = match channel.await {
+                let mut channel = match state.take_channel(DataChannelCmd::StartTcp).await {
                     Ok(c) => c,
                     Err(e) => {
-                        warn!(%peer, "rathole visitor rejected: {e:#}");
+                        warn!("rathole visitor rejected: {e:#}");
                         return;
                     }
                 };
-                info!(%peer, "rathole visitor connected");
+                debug!("rathole visitor connected");
                 match relay(&mut visitor, &mut channel, None).await {
-                    Ok((up, down)) => debug!(%peer, up, down, "rathole visitor closed"),
-                    Err(e) => debug!(%peer, "rathole visitor closed: {e}"),
+                    Ok((up, down)) => debug!(up, down, "rathole visitor closed"),
+                    Err(e) => debug!("rathole visitor closed: {e}"),
                 }
             }
             .instrument(info_span!("visitor", %peer)),
@@ -310,38 +316,26 @@ async fn serve_tcp(
 
 /// UDP: one data channel per service carries packets of every visitor,
 /// tagged with the visitor address.
-async fn serve_udp(
-    socket: Arc<UdpSocket>,
-    state: Arc<ServiceState>,
-    pending: Arc<DashMap<String, PendingChannel>>,
-) {
-    let mut channel: Option<WriteHalf<InboundStream>> = None;
-    let mut reader_task: Option<JoinHandle<()>> = None;
-    let mut buf = vec![0u8; borer_core::udp::MAX_UDP_PAYLOAD];
+async fn serve_udp(socket: Arc<UdpSocket>, state: Arc<ServiceState>) {
+    let mut channel: Option<(WriteHalf<Channel>, JoinHandle<()>)> = None;
+    let mut buf = vec![0u8; MAX_UDP_PAYLOAD];
     loop {
         let (n, from) = match socket.recv_from(&mut buf).await {
             Ok(v) => v,
             Err(e) => {
-                warn!(error = %e, "rathole udp recv failed");
+                debug!(error = %e, "rathole udp recv failed");
                 continue;
             }
         };
-        if reader_task.as_ref().is_some_and(|t| t.is_finished()) {
+        if channel.as_ref().is_some_and(|(_, t)| t.is_finished()) {
             channel = None;
         }
         if channel.is_none() {
-            let opened = async {
-                let rx = state.request_data_channel(&pending).await?;
-                tokio::time::timeout(DATA_CHANNEL_TIMEOUT, rx)
-                    .await
-                    .context("client did not open a data channel in time")?
-                    .context("data channel request dropped")
-            };
-            match opened.await {
+            match state.take_channel(DataChannelCmd::StartUdp).await {
                 Ok(stream) => {
                     let (r, w) = tokio::io::split(stream);
-                    reader_task = Some(tokio::spawn(udp_downstream(r, socket.clone())));
-                    channel = Some(w);
+                    let task = tokio::spawn(udp_downstream(r, socket.clone()).in_current_span());
+                    channel = Some((w, task));
                     info!("rathole udp data channel ready");
                 }
                 Err(e) => {
@@ -350,11 +344,13 @@ async fn serve_udp(
                 }
             }
         }
+        let Some((w, _)) = channel.as_mut() else {
+            continue;
+        };
         let packet = UdpPacket::new(
-            borer_core::Address::SocketAddress(from),
+            Address::SocketAddress(from),
             bytes::Bytes::copy_from_slice(&buf[..n]),
         );
-        let w = channel.as_mut().expect("channel is set above");
         let sent = async {
             w.write_all(&frame::encode(&packet)?).await?;
             w.flush().await?;
@@ -362,23 +358,24 @@ async fn serve_udp(
         };
         if let Err(e) = sent.await {
             debug!("rathole udp data channel broken: {e:#}");
-            channel = None;
+            if let Some((_, task)) = channel.take() {
+                task.abort();
+            }
         }
     }
 }
 
-async fn udp_downstream(mut reader: ReadHalf<InboundStream>, socket: Arc<UdpSocket>) {
+async fn udp_downstream(mut reader: ReadHalf<Channel>, socket: Arc<UdpSocket>) {
     loop {
-        let packet =
-            match tokio::time::timeout(UDP_SESSION_TIMEOUT * 10, frame::read(&mut reader)).await {
-                Ok(Ok(Some(p))) => p,
-                Ok(Ok(None)) | Err(_) => return,
-                Ok(Err(e)) => {
-                    debug!("rathole udp data channel read failed: {e:#}");
-                    return;
-                }
-            };
-        let borer_core::Address::SocketAddress(visitor) = packet.addr else {
+        let packet = match frame::read(&mut reader).await {
+            Ok(Some(p)) => p,
+            Ok(None) => return,
+            Err(e) => {
+                debug!("rathole udp data channel read failed: {e:#}");
+                return;
+            }
+        };
+        let Address::SocketAddress(visitor) = packet.addr else {
             continue;
         };
         if let Err(e) = socket.send_to(&packet.data, visitor).await {

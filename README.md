@@ -5,9 +5,9 @@ Connect to networks without pain
 
 ## 功能
 
-- **加密上网**：Trojan（可选 mux）、WebSocket、Hysteria 2 三种协议，本地提供 socks5/http 代理，支持 UDP。
-- **内网穿透**：参考 [rathole](https://github.com/rathole-org/rathole) 的设计，按服务名配置，支持 TCP 和 UDP，断线自动重连。
-- 代理和内网穿透共用服务端的同一个 TLS 端口。未认证的流量会看到伪装网站。
+- **加密上网**：Trojan（可选 mux）、Trojan over WebSocket、Hysteria 2，本地提供 socks5/http 代理，支持 UDP。
+- **内网穿透**：参考 [rathole](https://github.com/rathole-org/rathole)，按服务名配置，支持 TCP 和 UDP，预建数据通道，断线自动重连。
+- 代理、WebSocket 和内网穿透共用服务端的同一个 TLS 端口。未认证的流量看到的是 nginx 的 404 页面。
 
 ## 架构
 
@@ -44,54 +44,43 @@ Connect to networks without pain
 ./shuttle check server -c examples/server.yaml    # 只校验配置
 ```
 
-`examples/` 里的每个配置都有完整注释：
+`examples/` 里的配置都有注释：
 
 | 文件 | 用途 |
 |---|---|
-| `server.yaml` | 服务端：Trojan、Hysteria 2、WebSocket、伪装、内网穿透服务 |
-| `client.yaml` | 代理客户端（trojan，默认开启 mux） |
-| `client-ws.yaml` | 代理客户端（websocket） |
-| `client-hy2.yaml` | 代理客户端（hysteria2） |
+| `server.yaml` | 服务端完整配置，可选项以注释给出 |
+| `client.yaml` | 客户端完整配置（trojan，默认开启 mux） |
+| `client-ws.yaml` | 代理客户端：Trojan over WebSocket |
+| `client-hy2.yaml` | 代理客户端：Hysteria 2 |
 | `client-rathole.yaml` | 内网穿透客户端 |
 
 ### 加密上网
 
 ```yaml
 # server.yaml
-listen: 0.0.0.0:4845
-tls: {cert: server.crt, key: server.key}
-auth: {type: password, password: your_password}
-hysteria2: {listen: 0.0.0.0:4845}   # 可选
-masquerade:
-  type: proxy
-  proxy: {url: https://news.ycombinator.com/}
+listen: 0.0.0.0:443
+tls: {cert: cert.pem, key: key.pem}
+auth: {password: your_password}
+# websocket: {path: /fly}           # 可选，同一端口
+# hysteria2: {listen: 0.0.0.0:443}  # 可选，UDP 端口
 ```
 
 ```yaml
 # client.yaml
-server: example.com:4845
+server: example.com:443
 proxy:
-  listen: 127.0.0.1:1082
+  listen: 127.0.0.1:1080
   auth: your_password
-  mode: trojan          # direct | trojan | websocket | hysteria2
+  mode: trojan          # trojan | websocket | hysteria2 | direct
 ```
 
-浏览器把 socks5 或 http 代理设为 `127.0.0.1:1082` 即可。
+浏览器把 socks5 或 http 代理设为 `127.0.0.1:1080` 即可。
 
-服务端固定拒绝代理到回环和内网地址；出站连接超时 5 秒，空闲 300 秒断开，TLS 握手和首行请求限时 10 秒。这些不在配置文件里。
-
-| 参数 | 默认值 | 说明 |
-|---|---|---|
-| `proxy.mux.enabled` | `true` | 多路复用（trojan/websocket），兼容 sing-box h2mux |
-| `proxy.username` / `proxy.password` | 无 | 本地代理认证；对局域网开放时务必设置 |
-| `proxy.udp` | `true` | socks5 UDP ASSOCIATE |
-| `connect_timeout` | `3` | 连接超时（秒） |
-| `proxy_list` | `proxy.txt` | 自动学习的“需走代理”地址；写入 `***` 表示全部走代理 |
-| `direct_list` | `direct.txt` | 自动学习的“可直连”地址 |
+超时、出站策略（拒绝代理到回环和内网地址）都是内置默认值，不需要配置。
 
 ### 内网穿透
 
-服务端声明服务在哪里对外暴露，客户端声明服务从哪里提供，两端用服务名和 token 对应：
+对外端口在服务端声明，本地地址在客户端声明，两端用服务名和 token 对应：
 
 ```yaml
 # server.yaml（追加）
@@ -99,7 +88,7 @@ rathole:
   services:
     ssh:
       token: your_ssh_token
-      bind_addr: 0.0.0.0:4022
+      bind_addr: 0.0.0.0:2222
     dns:
       type: udp
       token: your_dns_token
@@ -108,28 +97,35 @@ rathole:
 
 ```yaml
 # client-rathole.yaml（运行在内网机器上）
-server: example.com:4845
+server: example.com:443
 rathole:
   services:
     ssh:
       token: your_ssh_token
       local_addr: 127.0.0.1:22
     dns:
-      type: udp
       token: your_dns_token
       local_addr: 127.0.0.1:53
 ```
 
-此后访问 `example.com:4022` 就等于访问内网机器的 `127.0.0.1:22`。
+此后访问 `example.com:2222` 就等于访问内网机器的 `127.0.0.1:22`。
 
 工作方式：
 
-- 每个服务一条控制通道，认证方式为 `sha224(服务名:token)`。服务端每 `heartbeat_interval`（默认 30 秒）发一次心跳。客户端超过 `heartbeat_timeout`（默认 40 秒）没收到心跳就重连，重连间隔按指数退避，最长 60 秒。
-- 有访客连接时，服务端通过控制通道下发一次性 id，客户端用这个 id 回连，建立数据通道。TCP 服务每个访客一条数据通道；UDP 服务共用一条数据通道，按访客地址区分。
-- 控制通道和数据通道都走代理的 TLS 端口。token 错误时只会看到伪装网站。
+- 每个服务一条控制通道，用 `sha224(服务名:token)` 认证。服务端每 30 秒发一次心跳，客户端 40 秒收不到就重连，重连间隔按指数退避，最长 60 秒。
+- 客户端预先在服务端放好数据通道（TCP 服务 8 条，UDP 服务 1 条）。访客到来时直接取用一条，不用等待新建 TLS 连接；用掉一条就补一条，不够时服务端会再要。
+- TCP 服务每个访客一条数据通道；UDP 服务共用一条数据通道，按访客地址区分。
+- 所有通道都走代理的 TLS 端口。token 错误时只会看到 nginx 页面。
 - 同一服务有新客户端连上时，旧客户端会被替换。
 
-> 旧格式的 `hole` / `rathole.passwords` 已不再支持。程序启动时会报错，并给出新格式示例。
+## 手机客户端
+
+服务端兼容 sing-box 和 Shadowrocket：
+
+| 客户端 | 可用的协议 |
+|---|---|
+| sing-box | trojan、trojan + ws（含 early data）、trojan + multiplex（h2mux）、hysteria2（含 salamander） |
+| Shadowrocket | trojan、trojan + ws、hysteria2（含 salamander） |
 
 ## 日志
 
@@ -143,7 +139,7 @@ make check   # cargo check、fmt、clippy -D warnings
 cargo test   # 单元测试，tests/e2e.rs（进程内端到端），tests/process.rs（真实二进制）
 ```
 
-本地联调 borer-core 时先运行 `./patch.sh`，让依赖指向 `../borer-core`。
+依赖 `../borer-core` 和 `../borer-cli`，三个仓库需放在同一目录下。
 
 ## License
 

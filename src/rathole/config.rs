@@ -1,26 +1,16 @@
-//! Configuration of the NAT traversal (rathole style) tunnel.
+//! Configuration of the NAT traversal tunnel.
 //!
 //! Services are declared by name on both sides, like
 //! [rathole](https://github.com/rathole-org/rathole): the server decides where
-//! a service is exposed (`bind_addr`), the client decides where it is served
-//! from (`local_addr`), and both share a per-service `token`.
+//! a service is exposed (`bind_addr`) and whether it is TCP or UDP, the client
+//! decides where it is served from (`local_addr`); both share a per-service
+//! `token`. Heartbeats, reconnect backoff and the data channel pool are built
+//! in.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::collections::BTreeMap;
 
-use anyhow::{Context as _, bail};
+use anyhow::bail;
 use serde::{Deserialize, Serialize};
-
-fn default_heartbeat_interval() -> u64 {
-    30
-}
-
-fn default_heartbeat_timeout() -> u64 {
-    40
-}
-
-fn default_retry_interval() -> u64 {
-    1
-}
 
 /// Transport of a forwarded service.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,104 +22,72 @@ pub enum ServiceType {
 }
 
 /// `rathole` block of the server config.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RatholeServerConfig {
-    /// Token for services that do not set their own.
-    pub default_token: Option<String>,
-    /// Seconds between heartbeats on control channels; 0 disables them.
-    #[serde(default = "default_heartbeat_interval")]
-    pub heartbeat_interval: u64,
     #[serde(default)]
     pub services: BTreeMap<String, ServerServiceConfig>,
-    /// Removed field of the old format, kept only to report a helpful error.
-    #[serde(default, skip_serializing)]
-    pub passwords: Option<serde_yaml::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ServerServiceConfig {
     #[serde(rename = "type", default)]
     pub service_type: ServiceType,
-    pub token: Option<String>,
+    pub token: String,
     /// Where visitors connect, e.g. `0.0.0.0:2222`.
     pub bind_addr: String,
 }
 
 /// `rathole` block of the client config. The client connects to the
 /// top-level `server` with the top-level `tls` options.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RatholeClientConfig {
-    pub default_token: Option<String>,
-    /// Reconnect when no heartbeat arrives for this many seconds; 0 disables.
-    /// Must be larger than the server `heartbeat_interval`.
-    #[serde(default = "default_heartbeat_timeout")]
-    pub heartbeat_timeout: u64,
-    /// First retry delay in seconds; doubled up to one minute.
-    #[serde(default = "default_retry_interval")]
-    pub retry_interval: u64,
     #[serde(default)]
     pub services: BTreeMap<String, ClientServiceConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ClientServiceConfig {
-    #[serde(rename = "type", default)]
-    pub service_type: ServiceType,
-    pub token: Option<String>,
-    /// The local service, e.g. `127.0.0.1:22`.
+    pub token: String,
+    /// The local service, e.g. `127.0.0.1:22`. TCP or UDP is decided by the server.
     pub local_addr: String,
 }
 
-/// A service with its token resolved.
+/// A validated service; `addr` is `bind_addr` on the server and
+/// `local_addr` on the client.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Service<T> {
+pub struct Service {
     pub name: String,
     pub token: String,
     pub service_type: ServiceType,
-    pub addr: T,
+    pub addr: String,
 }
 
-fn resolve_token(
-    name: &str,
-    token: &Option<String>,
-    default: &Option<String>,
-) -> anyhow::Result<String> {
-    let token = token
-        .clone()
-        .or_else(|| default.clone())
-        .with_context(|| format!("service `{name}` has no token and no `default_token` is set"))?;
+fn check(name: &str, token: &str, addr: &str) -> anyhow::Result<()> {
+    if name.is_empty() || name.contains(':') {
+        bail!("invalid service name `{name}`");
+    }
     if token.is_empty() {
         bail!("service `{name}` has an empty token");
     }
-    Ok(token)
-}
-
-fn check_name(name: &str) -> anyhow::Result<()> {
-    if name.is_empty() || name.contains(':') {
-        bail!("invalid service name `{name}`");
+    if addr.is_empty() {
+        bail!("service `{name}` has no address");
     }
     Ok(())
 }
 
 impl RatholeServerConfig {
-    pub fn heartbeat_interval(&self) -> Option<Duration> {
-        (self.heartbeat_interval > 0).then(|| Duration::from_secs(self.heartbeat_interval))
-    }
-
-    pub fn services(&self) -> anyhow::Result<Vec<Service<String>>> {
-        if self.passwords.is_some() {
-            bail!(
-                "`rathole.passwords` is no longer supported; declare services instead:\n\
-                 rathole:\n  services:\n    ssh:\n      token: <secret>\n      bind_addr: 0.0.0.0:2222"
-            );
-        }
+    pub fn services(&self) -> anyhow::Result<Vec<Service>> {
         self.services
             .iter()
             .map(|(name, s)| {
-                check_name(name)?;
+                check(name, &s.token, &s.bind_addr)?;
                 Ok(Service {
                     name: name.clone(),
-                    token: resolve_token(name, &s.token, &self.default_token)?,
+                    token: s.token.clone(),
                     service_type: s.service_type,
                     addr: s.bind_addr.clone(),
                 })
@@ -139,26 +97,19 @@ impl RatholeServerConfig {
 }
 
 impl RatholeClientConfig {
-    pub fn heartbeat_timeout(&self) -> Option<Duration> {
-        (self.heartbeat_timeout > 0).then(|| Duration::from_secs(self.heartbeat_timeout))
-    }
-
-    pub fn retry_interval(&self) -> Duration {
-        Duration::from_secs(self.retry_interval.max(1))
-    }
-
-    pub fn services(&self) -> anyhow::Result<Vec<Service<String>>> {
+    pub fn services(&self) -> anyhow::Result<Vec<Service>> {
         if self.services.is_empty() {
             bail!("`rathole.services` is empty");
         }
         self.services
             .iter()
             .map(|(name, s)| {
-                check_name(name)?;
+                check(name, &s.token, &s.local_addr)?;
                 Ok(Service {
                     name: name.clone(),
-                    token: resolve_token(name, &s.token, &self.default_token)?,
-                    service_type: s.service_type,
+                    token: s.token.clone(),
+                    // The server announces the type on every data channel.
+                    service_type: ServiceType::Tcp,
                     addr: s.local_addr.clone(),
                 })
             })
@@ -171,49 +122,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn server_services_resolve_default_token() {
+    fn server_services() {
         let c: RatholeServerConfig = serde_yaml::from_str(
-            "default_token: d\nservices:\n  ssh: {bind_addr: 0.0.0.0:2222}\n  dns: {type: udp, token: t, bind_addr: 0.0.0.0:53}\n",
+            "services:\n  ssh: {token: a, bind_addr: '0.0.0.0:2222'}\n  dns: {type: udp, token: t, bind_addr: '0.0.0.0:53'}\n",
         )
         .unwrap();
         let s = c.services().unwrap();
-        assert_eq!(s.len(), 2);
         let dns = s.iter().find(|s| s.name == "dns").unwrap();
-        assert_eq!(
-            (dns.token.as_str(), dns.service_type),
-            ("t", ServiceType::Udp)
-        );
+        assert_eq!(dns.service_type, ServiceType::Udp);
         let ssh = s.iter().find(|s| s.name == "ssh").unwrap();
-        assert_eq!(
-            (ssh.token.as_str(), ssh.service_type),
-            ("d", ServiceType::Tcp)
-        );
-        assert_eq!(c.heartbeat_interval(), Some(Duration::from_secs(30)));
+        assert_eq!(ssh.service_type, ServiceType::Tcp);
     }
 
     #[test]
-    fn missing_token_and_legacy_format_are_rejected() {
-        let c: RatholeServerConfig =
-            serde_yaml::from_str("services:\n  ssh: {bind_addr: x}\n").unwrap();
-        assert!(c.services().unwrap_err().to_string().contains("no token"));
-
-        let c: RatholeServerConfig = serde_yaml::from_str("passwords: [a]\n").unwrap();
+    fn bad_services_are_rejected() {
         assert!(
-            c.services()
-                .unwrap_err()
-                .to_string()
-                .contains("no longer supported")
+            serde_yaml::from_str::<RatholeServerConfig>("services:\n  ssh: {bind_addr: x}\n")
+                .is_err()
         );
-    }
-
-    #[test]
-    fn client_defaults() {
-        let c: RatholeClientConfig =
-            serde_yaml::from_str("services:\n  ssh: {token: t, local_addr: 127.0.0.1:22}\n")
-                .unwrap();
-        assert_eq!(c.heartbeat_timeout(), Some(Duration::from_secs(40)));
-        assert_eq!(c.retry_interval(), Duration::from_secs(1));
-        assert_eq!(c.services().unwrap()[0].addr, "127.0.0.1:22");
+        let c: RatholeServerConfig =
+            serde_yaml::from_str("services:\n  'a:b': {token: t, bind_addr: x}\n").unwrap();
+        assert!(c.services().is_err());
+        // Removed knobs are reported instead of silently ignored.
+        assert!(serde_yaml::from_str::<RatholeServerConfig>("heartbeat_interval: 3\n").is_err());
+        assert!(
+            serde_yaml::from_str::<RatholeClientConfig>(
+                "services:\n  dns: {type: udp, token: t, local_addr: x}\n"
+            )
+            .is_err()
+        );
 
         let empty: RatholeClientConfig = serde_yaml::from_str("{}").unwrap();
         assert!(empty.services().is_err());

@@ -26,7 +26,10 @@ const PROXY_PASSWORD: &str = "shuttle-e2e";
 fn init_log() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let _ = borer_core::app::setup_log(std::env::temp_dir().join("shuttle-e2e-logs"));
+        // Test targets listen on loopback.
+        // SAFETY: set once before any server starts; tests only read it.
+        unsafe { std::env::set_var("BORER_ALLOW_PRIVATE", "1") };
+        let _ = borer_cli::log::setup_log(std::env::temp_dir().join("shuttle-e2e-logs"));
     });
 }
 
@@ -86,14 +89,12 @@ async fn server(listen: &str, services: &str) -> Server {
         "listen: {listen}\n\
          tls: {{cert: \"{c}\", key: \"{k}\"}}\n\
          auth: {{type: password, password: {PROXY_PASSWORD}}}\n\
-         rathole:\n  heartbeat_interval: 1\n  services:\n{services}",
+         rathole:\n  services:\n{services}",
         c = cert("server.crt"),
         k = cert("server.key"),
     );
-    let mut config: ServerConfig = serde_yaml::from_str(&yaml).unwrap();
+    let config: ServerConfig = serde_yaml::from_str(&yaml).unwrap();
     config.validate().unwrap();
-    // Test targets listen on loopback.
-    config.core.outbound = borer_core::outbound::Outbound::allow_all();
     start_server(&config).await.unwrap()
 }
 
@@ -102,7 +103,7 @@ async fn client(server: SocketAddr, services: &str, proxy: &str) -> Client {
         "server: \"{server}\"\n\
          tls: {{insecure: true, sni: localhost}}\n\
          {proxy}\n\
-         rathole:\n  heartbeat_timeout: 3\n  retry_interval: 1\n  services:\n{services}"
+         rathole:\n  services:\n{services}"
     );
     let config: ClientConfig = serde_yaml::from_str(&yaml).unwrap();
     config.validate().unwrap();
@@ -194,7 +195,7 @@ async fn udp_service_is_forwarded_per_visitor() {
     .await;
     let _client = client(
         server.proxy.tcp_addr,
-        &format!("    dns: {{type: udp, token: t2, local_addr: \"{local}\"}}\n"),
+        &format!("    dns: {{token: t2, local_addr: \"{local}\"}}\n"),
         "",
     )
     .await;

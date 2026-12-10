@@ -1,9 +1,9 @@
-//! shuttle configuration: the borer proxy config plus the `rathole` block.
+//! shuttle configuration: the borer config plus the `rathole` block.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
-use borer_core::app::config::{self as core, load_yaml};
+use borer_cli::config::{self as borer, load_yaml};
 use serde::{Deserialize, Serialize};
 
 use crate::rathole::config::{RatholeClientConfig, RatholeServerConfig};
@@ -12,11 +12,8 @@ use crate::rathole::config::{RatholeClientConfig, RatholeServerConfig};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClientConfig {
     #[serde(flatten)]
-    pub core: core::ClientConfig,
+    pub borer: borer::ClientConfig,
     pub rathole: Option<RatholeClientConfig>,
-    /// Removed field of the old format, kept only to report a helpful error.
-    #[serde(default, skip_serializing)]
-    pub hole: Option<serde_yaml::Value>,
 }
 
 impl ClientConfig {
@@ -31,14 +28,8 @@ impl ClientConfig {
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
-        if self.hole.is_some() {
-            bail!(
-                "`hole` is no longer supported; use `rathole.services` instead:\n\
-                 rathole:\n  services:\n    ssh:\n      token: <secret>\n      local_addr: 127.0.0.1:22"
-            );
-        }
-        self.core.validate()?;
-        if self.core.proxy.is_none() && self.rathole.is_none() {
+        self.borer.validate()?;
+        if self.borer.proxy.is_none() && self.rathole.is_none() {
             bail!("nothing to run: configure `proxy` and/or `rathole`");
         }
         if let Some(rathole) = &self.rathole {
@@ -52,7 +43,7 @@ impl ClientConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerConfig {
     #[serde(flatten)]
-    pub core: core::ServerConfig,
+    pub borer: borer::ServerConfig,
     pub rathole: Option<RatholeServerConfig>,
 }
 
@@ -68,7 +59,7 @@ impl ServerConfig {
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
-        self.core.validate()?;
+        self.borer.validate()?;
         if let Some(rathole) = &self.rathole {
             rathole.services().context("invalid `rathole`")?;
         }
@@ -83,28 +74,19 @@ mod tests {
     #[test]
     fn shipped_examples_are_valid() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
-        for name in [
-            "client.yaml",
-            "client-ws.yaml",
-            "client-hy2.yaml",
-            "client-rathole.yaml",
-        ] {
-            ClientConfig::load(Some(&root.join(name))).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+        for entry in std::fs::read_dir(&root).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            if !name.ends_with(".yaml") {
+                continue;
+            }
+            let result = if name.starts_with("server") {
+                load_yaml::<ServerConfig>(Some(&path), &[]).map(drop)
+            } else {
+                load_yaml::<ClientConfig>(Some(&path), &[]).and_then(|(c, _)| c.validate())
+            };
+            result.unwrap_or_else(|e| panic!("{name}: {e:#}"));
         }
-        let server = ServerConfig::load(Some(&root.join("server.yaml"))).unwrap();
-        assert!(!server.rathole.unwrap().services().unwrap().is_empty());
-    }
-
-    #[test]
-    fn legacy_hole_block_is_rejected_with_hint() {
-        let c: ClientConfig =
-            serde_yaml::from_str("server: a:1\nhole: {auth: x, holes: []}\n").unwrap();
-        assert!(
-            c.validate()
-                .unwrap_err()
-                .to_string()
-                .contains("rathole.services")
-        );
     }
 
     #[test]

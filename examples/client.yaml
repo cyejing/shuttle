@@ -1,23 +1,39 @@
-# shuttle 客户端：本地 socks5/http 代理；可同时启用内网穿透（见 client-rathole.yaml）。
-logs: logs
-server: localhost:4845 # trojan/hysteria2 填 host:port；websocket 填 wss://host:port/fly
+# shuttle 客户端完整配置：本地 socks5/http 代理，可同时开启内网穿透。
+# 带“可选”的项可以删除；连接超时、心跳、重连退避是内置默认值。
+
+logs: logs # 日志目录
+
+server: example.com:443 # 服务端 host:port，代理和内网穿透共用
+
 tls:
-  insecure: true # 跳过证书校验；使用正式证书时改为 false
-  # sni: example.com
-  # ca: ca.pem
-  # pin_sha256: "..."
+  insecure: false # 跳过证书校验；自签证书时改为 true，或用 ca / pin_sha256
+  # sni: example.com # 可选 SNI，默认取 server 的主机名
+  # ca: /etc/shuttle/ca.pem # 可选 自定义 CA
+  # pin_sha256: "..." # 可选 固定服务端证书指纹（DER 的 SHA-256）
 
-proxy:
-  listen: 127.0.0.1:1082 # 对局域网开放时务必设置 username/password
+# obfs: # 可选 仅 hysteria2：与服务端 Salamander 混淆一致
+#   type: salamander
+#   salamander:
+#     password: your_obfs_password
+
+proxy: # 可选 本地代理；只做内网穿透时可删除
+  listen: 127.0.0.1:1080 # socks5 和 http 共用一个端口
   auth: your_password # 服务端 auth.password；userpass 模式填 "user:pass"
-  mode: trojan # direct | trojan | websocket | hysteria2
-  mux: # 多路复用（兼容 sing-box multiplex 的 h2mux），对 trojan/websocket 生效，默认开启
-    enabled: true
-    padding: true
-  # username: user # 可选 本地代理认证
+  mode: trojan # trojan | websocket | hysteria2 | direct
+  # path: /fly # mode: websocket 时的请求路径，需与服务端 websocket.path 一致
+  # mux: # 可选 多路复用（sing-box h2mux），trojan/websocket 生效，默认开启
+  #   enabled: true
+  #   padding: true
+  #   max_connections: 4
+  #   min_streams: 4
+  # username: user # 可选 本地代理认证，对局域网开放时务必设置
   # password: pass
-  udp: true # 支持 socks5 UDP ASSOCIATE
 
-connect_timeout: 3
-proxy_list: proxy.txt # 自动学习的代理地址列表；写入 *** 表示全部走代理
-direct_list: direct.txt
+# proxy_list: proxy.txt # 可选 自动学习的“需要代理”地址；写入 *** 表示全部走代理
+# direct_list: direct.txt # 可选 自动学习的“可直连”地址
+
+# rathole: # 可选 内网穿透，见 client-rathole.yaml
+#   services:
+#     ssh:
+#       token: your_ssh_token
+#       local_addr: 127.0.0.1:22

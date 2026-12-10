@@ -1,7 +1,7 @@
-server: wss://localhost:4846/fly # 服务端 websocket 端口
-tls:
-  insecure: true
+# Trojan over WebSocket：服务端需开启 websocket.path
+server: example.com:443
 proxy:
-  listen: 127.0.0.1:1082
+  listen: 127.0.0.1:1080
   auth: your_password
   mode: websocket
+  path: /fly

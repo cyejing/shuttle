@@ -1,12 +1,10 @@
-server: localhost:4845 # Hysteria 2 服务端 UDP 地址
-tls:
-  insecure: true
-  # sni: example.com
-# obfs: # 与服务端 hysteria2.obfs 一致
+# Hysteria 2（QUIC）：服务端需开启 hysteria2
+server: example.com:443
+# obfs: # 服务端开启 Salamander 时必须一致
 #   type: salamander
 #   salamander:
 #     password: your_obfs_password
 proxy:
-  listen: 127.0.0.1:1083
+  listen: 127.0.0.1:1080
   auth: your_password
   mode: hysteria2

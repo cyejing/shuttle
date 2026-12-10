@@ -1,9 +1,10 @@
 //! Client side of the NAT traversal tunnel.
 //!
 //! Each service keeps one control channel to the server and reconnects with
-//! exponential backoff when it breaks or no heartbeat arrives in time. When
-//! the server announces a visitor, the client opens a data channel back to
-//! the server and splices it to the local service.
+//! exponential backoff when it breaks or no heartbeat arrives in time. While
+//! registered it keeps the number of data channels the server asked for
+//! parked on the server; each one, once started, is spliced to the local
+//! service and immediately replaced by a fresh one.
 
 use std::{
     collections::HashMap,
@@ -14,31 +15,39 @@ use std::{
 
 use anyhow::{Context as _, bail};
 use borer_core::{
-    Address,
-    dial::AsyncStream,
-    proto::trojan::udp as frame,
-    stream::relay::relay,
-    tls::TlsClientOptions,
-    udp::{MAX_UDP_PAYLOAD, UdpPacket},
+    Address, AsyncStream,
+    common::{
+        relay::relay,
+        udp::{MAX_UDP_PAYLOAD, UdpPacket},
+    },
+    protocol::trojan::udp as frame,
+    transport::tls::{TlsClientOptions, TlsDialer},
 };
 use tokio::{
     io::AsyncWriteExt as _,
     net::{TcpStream, UdpSocket},
     sync::mpsc,
-    task::JoinHandle,
+    task::{JoinHandle, JoinSet},
     time::timeout,
 };
 use tracing::{Instrument as _, debug, info, info_span, warn};
 
 use super::{
-    config::{RatholeClientConfig, Service, ServiceType},
-    protocol::{self, ControlMsg},
+    config::{RatholeClientConfig, Service},
+    protocol::{self, ControlMsg, DataChannelCmd},
 };
 
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+/// Reconnect when no heartbeat arrives for this long (server sends every 30 s).
+const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(40);
+const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// A session that lasted this long resets the retry backoff.
 const STABLE_SESSION: Duration = Duration::from_secs(10);
+/// Parked data channels are replaced after this long, before middleboxes
+/// drop idle connections.
+const PARKED_TTL: Duration = Duration::from_secs(300);
 const UDP_SESSION_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Running tunnel client; all services stop when dropped.
@@ -54,88 +63,42 @@ impl Drop for TunnelClient {
     }
 }
 
-/// How to reach the server.
-#[derive(Clone)]
-struct Remote {
-    server: String,
-    tls: TlsClientOptions,
-    connector: tokio_rustls::TlsConnector,
-    connect_timeout: Duration,
-}
-
-impl Remote {
-    /// Open a TLS connection and send `head` as the first line.
-    async fn open(&self, head: &str) -> anyhow::Result<Box<dyn AsyncStream>> {
-        let name = self.tls.server_name(&self.server)?;
-        let stream = timeout(self.connect_timeout, async {
-            let tcp = TcpStream::connect(&self.server)
-                .await
-                .with_context(|| format!("connect {} failed", self.server))?;
-            let _ = tcp.set_nodelay(true);
-            let mut tls = self
-                .connector
-                .connect(name, tcp)
-                .await
-                .with_context(|| format!("tls handshake with {} failed", self.server))?;
-            protocol::write_head(&mut tls, head).await?;
-            anyhow::Ok(tls)
-        })
-        .await
-        .with_context(|| format!("connect {} timeout", self.server))??;
-        Ok(Box::new(stream))
-    }
-}
-
 impl TunnelClient {
     /// Start one control channel per configured service.
     pub fn start(
         server: &str,
-        tls: TlsClientOptions,
-        connect_timeout: Duration,
+        tls: &TlsClientOptions,
         config: &RatholeClientConfig,
     ) -> anyhow::Result<Self> {
-        let remote = Remote {
-            server: server.to_owned(),
-            connector: tls.connector()?,
-            tls,
-            connect_timeout,
-        };
-        let heartbeat_timeout = config.heartbeat_timeout();
-        let retry = config.retry_interval();
+        let dialer = TlsDialer::new(server, tls, CONNECT_TIMEOUT)?;
         let mut tasks = Vec::new();
         for service in config.services()? {
             info!(
                 service = %service.name,
-                r#type = ?service.service_type,
                 local = %service.addr,
                 server = %server,
                 "rathole service starting"
             );
             let span = info_span!("rathole", service = %service.name);
             tasks.push(tokio::spawn(
-                run_service(remote.clone(), service, heartbeat_timeout, retry).instrument(span),
+                run_service(dialer.clone(), Arc::new(service)).instrument(span),
             ));
         }
         Ok(Self { tasks })
     }
 }
 
-async fn run_service(
-    remote: Remote,
-    service: Service<String>,
-    heartbeat_timeout: Option<Duration>,
-    retry: Duration,
-) {
-    let mut backoff = retry;
+async fn run_service(dialer: TlsDialer, service: Arc<Service>) {
+    let mut backoff = MIN_BACKOFF;
     loop {
         let started = Instant::now();
         let mut registered = false;
-        match control_session(&remote, &service, heartbeat_timeout, &mut registered).await {
+        match control_session(&dialer, &service, &mut registered).await {
             Ok(()) => info!("rathole control channel closed"),
             Err(e) => warn!("rathole control channel failed: {e:#}"),
         }
         if registered && started.elapsed() >= STABLE_SESSION {
-            backoff = retry;
+            backoff = MIN_BACKOFF;
         }
         info!(retry_in = ?backoff, "rathole reconnecting");
         tokio::time::sleep(backoff).await;
@@ -143,14 +106,23 @@ async fn run_service(
     }
 }
 
+/// Open a TLS connection to the server and send `head`.
+async fn open(dialer: &TlsDialer, head: &str) -> anyhow::Result<Box<dyn AsyncStream>> {
+    let mut stream = dialer.connect().await?;
+    protocol::write_head(&mut stream, head).await?;
+    Ok(Box::new(stream))
+}
+
 async fn control_session(
-    remote: &Remote,
-    service: &Service<String>,
-    heartbeat_timeout: Option<Duration>,
+    dialer: &TlsDialer,
+    service: &Arc<Service>,
     registered: &mut bool,
 ) -> anyhow::Result<()> {
-    let head = protocol::service_head(&service.name, &service.token);
-    let mut stream = remote.open(&head).await?;
+    let mut stream = open(
+        dialer,
+        &protocol::control_head(&service.name, &service.token),
+    )
+    .await?;
 
     let hello = timeout(HELLO_TIMEOUT, ControlMsg::read_from(&mut stream))
         .await
@@ -158,40 +130,47 @@ async fn control_session(
         .context(
             "server rejected the service (wrong token or service not configured on the server?)",
         )?;
-    match hello {
+    let pool = match hello {
         ControlMsg::Hello {
             version,
             service: name,
+            pool,
         } if name == service.name => {
             if version != protocol::PROTOCOL_VERSION {
-                warn!(
-                    server = version,
-                    client = protocol::PROTOCOL_VERSION,
-                    "rathole protocol version mismatch"
+                bail!(
+                    "protocol version mismatch: server {version}, client {}",
+                    protocol::PROTOCOL_VERSION
                 );
             }
+            pool
         }
         ControlMsg::Error { message } => bail!("server error: {message}"),
         other => bail!("unexpected handshake message {other:?}"),
-    }
+    };
     *registered = true;
-    info!(local = %service.addr, "rathole service registered");
+    info!(local = %service.addr, pool, "rathole service registered");
+
+    // Dropped with the session, which closes every parked channel.
+    let mut channels = JoinSet::new();
+    for _ in 0..pool {
+        channels.spawn(pooled_channel(dialer.clone(), service.clone()).in_current_span());
+    }
 
     loop {
-        let read = ControlMsg::read_from(&mut stream);
-        let msg = match heartbeat_timeout {
-            Some(t) => timeout(t, read).await.context("heartbeat timeout")??,
-            None => read.await?,
+        let msg = tokio::select! {
+            msg = timeout(HEARTBEAT_TIMEOUT, ControlMsg::read_from(&mut stream)) => {
+                msg.context("heartbeat timeout")??
+            }
+            Some(_) = channels.join_next() => continue,
         };
         match msg {
             ControlMsg::Heartbeat => debug!("rathole heartbeat"),
-            ControlMsg::CreateDataChannel { id } => {
-                let remote = remote.clone();
-                let service = service.clone();
-                tokio::spawn(
+            ControlMsg::CreateDataChannel => {
+                let (dialer, service) = (dialer.clone(), service.clone());
+                channels.spawn(
                     async move {
-                        if let Err(e) = data_channel(&remote, &service, &id).await {
-                            warn!("rathole data channel failed: {e:#}");
+                        if let Err(e) = data_channel(&dialer, &service).await {
+                            debug!("rathole extra data channel failed: {e:#}");
                         }
                     }
                     .in_current_span(),
@@ -203,25 +182,57 @@ async fn control_session(
     }
 }
 
-async fn data_channel(remote: &Remote, service: &Service<String>, id: &str) -> anyhow::Result<()> {
-    let mut channel = remote.open(id).await?;
-    match service.service_type {
-        ServiceType::Tcp => {
-            let mut local = timeout(remote.connect_timeout, TcpStream::connect(&service.addr))
-                .await
-                .with_context(|| format!("connect local {} timeout", service.addr))?
-                .with_context(|| format!("connect local {} failed", service.addr))?;
-            let _ = local.set_nodelay(true);
-            debug!(local = %service.addr, "rathole tcp forwarding");
-            match relay(&mut channel, &mut local, None).await {
-                Ok((up, down)) => debug!(up, down, "rathole tcp forwarding closed"),
-                Err(e) => debug!("rathole tcp forwarding closed: {e}"),
+/// Keep one data channel parked: when it is used or expires, open another.
+async fn pooled_channel(dialer: TlsDialer, service: Arc<Service>) {
+    let mut backoff = MIN_BACKOFF;
+    loop {
+        match data_channel(&dialer, &service).await {
+            Ok(()) => backoff = MIN_BACKOFF,
+            Err(e) => {
+                debug!("rathole data channel failed: {e:#}");
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(MAX_BACKOFF);
             }
-            let _ = local.shutdown().await;
-            Ok(())
         }
-        ServiceType::Udp => udp_channel(channel, &service.addr).await,
     }
+}
+
+/// Park one data channel on the server, then serve it once started.
+async fn data_channel(dialer: &TlsDialer, service: &Service) -> anyhow::Result<()> {
+    let mut channel = open(dialer, &protocol::data_head(&service.name, &service.token)).await?;
+    let Ok(cmd) = timeout(PARKED_TTL, DataChannelCmd::read_from(&mut channel)).await else {
+        // Idle too long: replace it.
+        return Ok(());
+    };
+    // Serve in the background so the pool refills right away.
+    let local = service.addr.clone();
+    match cmd? {
+        DataChannelCmd::StartTcp => tokio::spawn(tcp_channel(channel, local).in_current_span()),
+        DataChannelCmd::StartUdp => tokio::spawn(
+            async move {
+                if let Err(e) = udp_channel(channel, &local).await {
+                    debug!("rathole udp forwarding ended: {e:#}");
+                }
+            }
+            .in_current_span(),
+        ),
+    };
+    Ok(())
+}
+
+async fn tcp_channel(mut channel: Box<dyn AsyncStream>, local_addr: String) {
+    let local = timeout(CONNECT_TIMEOUT, TcpStream::connect(&local_addr)).await;
+    let mut local = match local {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => return warn!(local = %local_addr, "rathole connect local failed: {e}"),
+        Err(_) => return warn!(local = %local_addr, "rathole connect local timeout"),
+    };
+    let _ = local.set_nodelay(true);
+    match relay(&mut channel, &mut local, None).await {
+        Ok((up, down)) => debug!(up, down, "rathole tcp forwarding closed"),
+        Err(e) => debug!("rathole tcp forwarding closed: {e}"),
+    }
+    let _ = local.shutdown().await;
 }
 
 struct UdpSession {
@@ -239,9 +250,9 @@ async fn udp_channel(channel: Box<dyn AsyncStream>, local_addr: &str) -> anyhow:
     let bind: SocketAddr = if local.is_ipv4() {
         ([0, 0, 0, 0], 0).into()
     } else {
-        "[::]:0".parse().expect("valid addr")
+        ([0u16; 8], 0).into()
     };
-    debug!(%local, "rathole udp forwarding");
+    info!(%local, "rathole udp forwarding");
 
     let (mut reader, mut writer) = tokio::io::split(channel);
     let (tx, mut rx) = mpsc::channel::<UdpPacket>(256);
