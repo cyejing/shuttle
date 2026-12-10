@@ -7,7 +7,7 @@ Type=simple
 User=nobody
 Restart=on-failure
 RestartSec=5s
-ExecStart=/opt/shuttle/shuttle /opt/shuttle/server.yaml
+ExecStart=/opt/shuttle/shuttle server -c /opt/shuttle/server.yaml
 
 [Install]
 WantedBy=multi-user.target

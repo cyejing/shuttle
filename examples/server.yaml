@@ -1,46 +1,61 @@
-logs: /Users/chenyejing/project/shuttle/logs/app2
-listen: 0.0.0.0:4845
+# shuttle 服务端：加密代理（Trojan / Hysteria 2）+ 内网穿透（rathole 风格）。
+# 带“可选”的块可以整块删除。日志级别用环境变量 RUST_LOG 控制（默认 info）。
+logs: logs
+listen: 0.0.0.0:4845 # TCP 端口：Trojan、内网穿透的控制通道和数据通道共用
 tls:
-  cert: examples/server.crt # 最好使用正式域名证书的方式
-  key: examples/server.key # 最好使用正式域名证书的方式
+  cert: examples/server.crt # 推荐使用正式域名证书
+  key: examples/server.key
 auth:
   type: password # password | userpass | http | command
   password: your_password # 修改为复杂密码
-  userpass: # 可选 多用户和密码的方式
-    user1: pass1
-    user2: pass2
-    user3: pass3
-  # http: # type: http 时使用，POST {"addr","auth","tx"}，返回 {"ok":true,"id":"user"}
+  # userpass: # type: userpass 时使用，客户端 proxy.auth 填 "user:pass"
+  #   user1: pass1
+  # http: # type: http 时使用，兼容 Hysteria 2：POST {"addr","auth","tx"}，返回 {"ok":true,"id":"user"}
   #   url: http://127.0.0.1:8080/auth
-  #   insecure: false
-  # command: /etc/shuttle/auth.sh # type: command 时使用，参数 addr auth tx，退出码 0 为通过，stdout 为用户 id
-websocket:
-  listen: 0.0.0.0:4846 # 可选 开启 websocket 的方式，可以填充 header 避免特征检测
-traffic_stats: # 可选 查看流量统计
-  listen: 127.0.0.1:4900
-  secret: your_secret
-hysteria2: # 可选 开启 Hysteria 2 (QUIC/UDP)，复用上面的 tls、auth、masquerade
-  listen: 0.0.0.0:4845 # UDP 端口，可与 TCP listen 相同
-  # obfs: # 可选 Salamander 混淆，客户端需一致；开启后不再是标准 HTTP/3 流量
+  # command: /etc/shuttle/auth.sh # type: command 时使用，参数为 addr auth tx，退出码 0 表示通过
+
+hysteria2: # 可选 Hysteria 2（QUIC/UDP），复用上面的 tls、auth、masquerade
+  listen: 0.0.0.0:4845 # UDP 端口，可与 TCP 端口相同
+  # obfs: # 可选 Salamander 混淆，客户端必须一致
   #   type: salamander
   #   salamander:
   #     password: your_obfs_password
-  # disable_udp: false
-masquerade: # 伪装：非代理流量按普通网站响应（TCP 与 Hysteria 2 共用）
-  # type: proxy # 反向代理到一个真实网站（推荐）
+
+websocket: # 可选 Trojan over WebSocket（路径 /fly），统计页为 /stat
+  listen: 0.0.0.0:4846
+
+masquerade: # 伪装：非代理流量当作普通网站处理（默认返回 404）
+  type: string
+  string:
+    content: hello world
+    headers:
+      content-type: text/plain
+  # type: proxy # 推荐：反向代理到一个真实网站
   # proxy:
   #   url: https://news.ycombinator.com/
   #   rewrite_host: true
-  # type: file # 静态文件目录
+  # type: file
   # file:
-  #   dir: /www/masq
-  type: string # 固定内容
-  string:
-    content: hello stupid world
-    headers:
-      content-type: text/plain
-      custom-stuff: ice cream so good
-    statusCode: 200
-rathole: # 内网穿透使用
-  passwords:
-    - your_password_hole
+  #   dir: /var/www/html
+
+outbound: # 可选 代理出站策略
+  allow_private: false # 是否允许代理到回环、内网地址，默认拒绝
+  connect_timeout: 5
+  idle_timeout: 300 # 秒，0 表示不关闭空闲连接
+handshake_timeout: 10
+
+rathole: # 可选 内网穿透（参考 https://github.com/rathole-org/rathole）
+  # default_token: shared_secret # 服务没有单独设置 token 时使用
+  heartbeat_interval: 30 # 控制通道心跳间隔（秒），0 表示关闭
+  services: # 服务名必须和客户端一致
+    ssh:
+      token: your_ssh_token
+      bind_addr: 0.0.0.0:4022 # 访客从这里访问内网服务
+    # dns:
+    #   type: udp # tcp（默认）| udp
+    #   token: your_dns_token
+    #   bind_addr: 0.0.0.0:5353
+
+# traffic_stats: # 可选 流量统计 HTTP 接口（Authorization: <secret>）
+#   listen: 127.0.0.1:4900
+#   secret: your_secret

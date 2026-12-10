@@ -1,28 +1,23 @@
-server: localhost:4845 # 服务器地址
+# shuttle 客户端：本地 socks5/http 代理；可同时启用内网穿透（见 client-rathole.yaml）。
+logs: logs
+server: localhost:4845 # trojan/hysteria2 填 host:port；websocket 填 wss://host:port/fly
 tls:
-  insecure: true # 不校验证书
-  # sni: example.com # 可选 指定 SNI
-  # ca: ca.pem # 可选 自定义 CA
-  # pin_sha256: "..." # 可选 固定服务端证书指纹
-proxy: 
-  listen: 0.0.0.0:1082 # 本地代理地址
-  auth: your_password
-  mode: trojan # 通信协议 direct | trojan | websocket | hysteria2
-  mux: # 多路复用（兼容 sing-box multiplex/h2mux），trojan/websocket 生效，默认开启
+  insecure: true # 跳过证书校验；使用正式证书时改为 false
+  # sni: example.com
+  # ca: ca.pem
+  # pin_sha256: "..."
+
+proxy:
+  listen: 127.0.0.1:1082 # 对局域网开放时务必设置 username/password
+  auth: your_password # 服务端 auth.password；userpass 模式填 "user:pass"
+  mode: trojan # direct | trojan | websocket | hysteria2
+  mux: # 多路复用（兼容 sing-box multiplex 的 h2mux），对 trojan/websocket 生效，默认开启
     enabled: true
     padding: true
-    max_connections: 4
-    min_streams: 4
-    max_streams: 0
+  # username: user # 可选 本地代理认证
+  # password: pass
+  udp: true # 支持 socks5 UDP ASSOCIATE
 
-# 连接配置（可选）
-connect_timeout: 3        # 连接超时时间（秒），默认 3
-proxy_list: "proxy.txt"   # 代理地址列表文件，记录需要走代理的地址
-direct_list: "direct.txt" # 直连地址列表文件，记录可直接访问的地址
-
-hole: # 可选 开启内网穿透功能
-  auth: your_password_hole
-  holes:
-    - name: ssh
-      remote_addr: 127.0.0.1:4022 # 开启服务器端口
-      local_addr: 127.0.0.1:22 # 穿透本地端口
+connect_timeout: 3
+proxy_list: proxy.txt # 自动学习的代理地址列表；写入 *** 表示全部走代理
+direct_list: direct.txt

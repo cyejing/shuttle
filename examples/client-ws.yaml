@@ -1,8 +1,7 @@
-server: wss://localhost:4846/fly # 服务器开启 websocket 端口
+server: wss://localhost:4846/fly # 服务端 websocket 端口
 tls:
-  insecure: true # 不校验证书
+  insecure: true
 proxy:
-  listen: 0.0.0.0:1082 # 本地代理地址
+  listen: 127.0.0.1:1082
   auth: your_password
-  mode: websocket # 通信协议
-
+  mode: websocket
