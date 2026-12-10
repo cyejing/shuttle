@@ -31,6 +31,7 @@ fn shuttle(args: &[&str], dir: &Path) -> Proc {
         Command::new(env!("CARGO_BIN_EXE_shuttle"))
             .args(args)
             .current_dir(dir)
+            .env("BORER_ALLOW_PRIVATE", "1")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -115,7 +116,6 @@ fn shuttle_binary_runs_proxy_and_tunnel() {
             "logs: logs-server\nlisten: 127.0.0.1:{server_port}\n\
              tls: {{cert: \"{c}\", key: \"{k}\"}}\n\
              auth: {{type: password, password: pw}}\n\
-             outbound: {{allow_private: true}}\n\
              rathole:\n  services:\n    echo: {{token: tk, bind_addr: \"127.0.0.1:{service_port}\"}}\n",
             c = examples.join("server.crt").display(),
             k = examples.join("server.key").display(),

@@ -86,13 +86,14 @@ async fn server(listen: &str, services: &str) -> Server {
         "listen: {listen}\n\
          tls: {{cert: \"{c}\", key: \"{k}\"}}\n\
          auth: {{type: password, password: {PROXY_PASSWORD}}}\n\
-         outbound: {{allow_private: true}}\n\
          rathole:\n  heartbeat_interval: 1\n  services:\n{services}",
         c = cert("server.crt"),
         k = cert("server.key"),
     );
-    let config: ServerConfig = serde_yaml::from_str(&yaml).unwrap();
+    let mut config: ServerConfig = serde_yaml::from_str(&yaml).unwrap();
     config.validate().unwrap();
+    // Test targets listen on loopback.
+    config.core.outbound = borer_core::outbound::Outbound::allow_all();
     start_server(&config).await.unwrap()
 }
 

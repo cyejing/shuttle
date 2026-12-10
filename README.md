@@ -48,7 +48,7 @@ Connect to networks without pain
 
 | 文件 | 用途 |
 |---|---|
-| `server.yaml` | 服务端：Trojan、Hysteria 2、WebSocket、伪装、出站策略、内网穿透服务 |
+| `server.yaml` | 服务端：Trojan、Hysteria 2、WebSocket、伪装、内网穿透服务 |
 | `client.yaml` | 代理客户端（trojan，默认开启 mux） |
 | `client-ws.yaml` | 代理客户端（websocket） |
 | `client-hy2.yaml` | 代理客户端（hysteria2） |
@@ -78,6 +78,8 @@ proxy:
 
 浏览器把 socks5 或 http 代理设为 `127.0.0.1:1082` 即可。
 
+服务端固定拒绝代理到回环和内网地址；出站连接超时 5 秒，空闲 300 秒断开，TLS 握手和首行请求限时 10 秒。这些不在配置文件里。
+
 | 参数 | 默认值 | 说明 |
 |---|---|---|
 | `proxy.mux.enabled` | `true` | 多路复用（trojan/websocket），兼容 sing-box h2mux |
@@ -86,7 +88,6 @@ proxy:
 | `connect_timeout` | `3` | 连接超时（秒） |
 | `proxy_list` | `proxy.txt` | 自动学习的“需走代理”地址；写入 `***` 表示全部走代理 |
 | `direct_list` | `direct.txt` | 自动学习的“可直连”地址 |
-| `outbound.allow_private`（服务端） | `false` | 是否允许代理到回环、内网地址 |
 
 ### 内网穿透
 

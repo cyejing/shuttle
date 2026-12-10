@@ -38,12 +38,6 @@ masquerade: # 伪装：非代理流量当作普通网站处理（默认返回 40
   # file:
   #   dir: /var/www/html
 
-outbound: # 可选 代理出站策略
-  allow_private: false # 是否允许代理到回环、内网地址，默认拒绝
-  connect_timeout: 5
-  idle_timeout: 300 # 秒，0 表示不关闭空闲连接
-handshake_timeout: 10
-
 rathole: # 可选 内网穿透（参考 https://github.com/rathole-org/rathole）
   # default_token: shared_secret # 服务没有单独设置 token 时使用
   heartbeat_interval: 30 # 控制通道心跳间隔（秒），0 表示关闭

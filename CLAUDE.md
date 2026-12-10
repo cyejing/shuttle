@@ -54,7 +54,7 @@ TLS 握手后读第一行的 56 个字符：
 2. 否则按 Trojan 认证（password / userpass / http / command）。
 3. 都不匹配，交给 masquerade 伪装网站处理。
 
-握手和读请求受 `handshake_timeout` 限制；代理出站受 `outbound`（默认拒绝内网地址、连接超时、空闲超时）约束。
+握手和读请求限时 10 秒；代理出站拒绝内网地址，连接超时 5 秒、空闲 300 秒断开。这些是 `ServerConfig` 上的 `#[serde(skip)]` 字段，不进配置文件；测试通过代码或 `BORER_ALLOW_PRIVATE=1` 放开内网。
 
 ### 内网穿透协议（`src/rathole/protocol.rs`）
 
