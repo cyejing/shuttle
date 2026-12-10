@@ -1,16 +1,13 @@
 [package]
 name = "shuttle"
-version = "1.0.14"
+version = "1.1.0"
 edition = "2024"
 publish = false
 
-[patch.crates-io]
-borer-core = { path = "../borer-core" }
-
 [dependencies]
-borer-core = { version="0.6.0" }
+borer-core = { version = "0.7.0" }
 # The borer client/server (config, auth, logging, listeners) as a library.
-borer-cli = { path = "../borer-cli" }
+borer-cli = { version = "0.7.0" }
 
 anyhow = "1"
 async-trait = "0.1"
@@ -24,3 +21,7 @@ tracing = "0.1"
 
 [dev-dependencies]
 tempfile = "3"
+
+[patch.crates-io]
+borer-core = { path = "../borer-core" }
+borer-cli = { path = "../borer-cli" }

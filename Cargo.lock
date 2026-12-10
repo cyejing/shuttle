@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "borer-cli"
-version = "1.0.7"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "borer-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1408,7 +1408,7 @@ checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 
 [[package]]
 name = "shuttle"
-version = "1.0.14"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "async-trait",

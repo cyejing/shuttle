@@ -11,8 +11,8 @@ Shuttle 是用 Rust 编写的加密代理和内网穿透工具：
 ## 技术栈
 
 - Rust 1.86.0（Edition 2024），Tokio
-- `borer-core`（同级目录 `../borer-core`，0.6.0）：可组合的协议部件
-- `borer-cli`（同级目录 `../borer-cli`，path 依赖）：程序层，作为库使用
+- `borer-core`（crates.io，开发时 patch 到 `../borer-core`）：可组合的协议部件
+- `borer-cli`（crates.io，开发时 patch 到 `../borer-cli`）：程序层，作为库使用
 
 ## 三个仓库的分工
 
@@ -80,6 +80,15 @@ cargo test          # 单元测试 + e2e
 
 ## 发布
 
-`release.sh` 会把 `borer-core` 依赖改成 `../borer-core` 当前的版本号，并删掉 `[patch.crates-io]`。
-所以发版前要先在 borer-core 里 `make release`，把对应版本发布到 crates.io。
-`borer-cli` 目前是 path 依赖，CI 和发版构建需要把三个仓库放在同一目录下（或者改成 git 依赖）。
+三个仓库共用同一份 `release.sh`（改动时三份同步），Makefile 里是对应的入口：
+
+- `make dev`：开始新版本，依赖用 `[patch.crates-io]` 指向 `../borer-core`、`../borer-cli`。
+- `make publish`（borer-core、borer-cli）：依赖改回版本号、检查测试、提交、打 tag、`cargo publish`。
+- `make push`：依赖改回版本号、检查测试、提交、推送分支和未推送的 tag。
+- `make release`（shuttle）：同上并打 tag 推送，触发 CI 构建二进制。
+- `make status`：版本和依赖来源。`DRY_RUN=1` 演练，`YES=1` 跳过确认。
+
+依赖改回版本号要求该版本已在 crates.io，所以发版顺序是 borer-core → borer-cli → shuttle。
+
+推送 `v*` tag 触发 `release-build` 构建二进制（shuttle 和 borer-cli 都是）。CI 只检出当前仓库，依赖来自 crates.io，
+所以推送的 `Cargo.toml` 不能有 `[patch.crates-io]`；工具链固定 1.86.0（`rust-toolchain` 和 workflow 两处）。

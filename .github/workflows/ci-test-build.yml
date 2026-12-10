@@ -8,6 +8,7 @@ on:
       - "**/*.rs"
       - "Cargo.lock"
       - "Cargo.toml"
+      - "rust-toolchain*"
       - ".github/workflows/ci-test-build.yml"
   pull_request:
     branches: [ master ]
@@ -15,51 +16,46 @@ on:
       - "**/*.rs"
       - "Cargo.lock"
       - "Cargo.toml"
+      - "rust-toolchain*"
       - ".github/workflows/ci-test-build.yml"
 
 env:
   CARGO_TERM_COLOR: always
 
+# The toolchain is pinned in rust-toolchain(.toml); keep it in sync here so
+# a newer stable clippy does not fail the build with new lints.
 jobs:
   lints:
     name: Lints
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
-      - uses: actions-rs/toolchain@v1
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
         with:
-          profile: minimal
-          override: true
-          components: clippy, rustfmt
-      - name: Verify Rust version
-        run: |
-          rustc --version
-          cargo --version
-      - uses: Swatinem/rust-cache@v1
+          toolchain: 1.86.0
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
       - name: Fmt Check
         run: cargo fmt --check -v
       - name: Clippy
-        run: cargo clippy -- -D warnings
-      - name: Setup cargo-hack
-        run: cargo install cargo-hack
+        run: cargo clippy --all-targets -- -D warnings
+      - uses: taiki-e/install-action@cargo-hack
       - name: Check all features
         run: cargo hack check --feature-powerset --no-dev-deps
-        
+
   test:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-            
+
     steps:
-      - uses: actions/checkout@v2
-      - uses: actions-rs/toolchain@v1
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
         with:
-          profile: minimal
-          override: true
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v1
+          toolchain: 1.86.0
+      - uses: Swatinem/rust-cache@v2
       - name: Run tests
         if: matrix.os != 'windows-latest'
         run: cargo test --verbose

@@ -3,7 +3,6 @@ PACKAGE_NAME := github.com/cyejing/shuttle
 VERSION := `git describe --dirty`
 COMMIT := `git rev-parse HEAD`
 
-.PHONY: build
 
 build: 
 	cargo build --verbose --release
@@ -23,11 +22,24 @@ fix:
 	cargo clippy --all --fix --allow-dirty --allow-staged
 	cargo fmt
 
-patch:
-	./patch.sh
+# ---------------------------------------------------------------------------
+# Versions and releases, see release.sh.
+#
+#   make dev              start the next version, depend on sibling checkouts
+#   make dev LEVEL=minor  same, bumping minor (or major)
+#   make patch            depend on sibling checkouts, keep the version
+#   make unpatch          depend on published versions, no commit
+#   make push             depend on published versions, commit, git push
+#   make release          release commit + tag v<version>, git push (CI builds binaries)
+#   make status           version and where dependencies come from
+#
+# YES=1 skips confirmations, DRY_RUN=1 does a dry run.
+LEVEL ?=
 
-push:
-	./push.sh
+.PHONY: build clean check test fix dev patch unpatch publish push release status
 
-release:
-	./release.sh
+dev:
+	./release.sh dev $(LEVEL)
+
+patch unpatch publish push release status:
+	./release.sh $@
