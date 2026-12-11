@@ -1,7 +1,7 @@
-# Trojan over WebSocket：服务端需开启 websocket.path
+# Trojan over WebSocket 客户端：服务端需要配置 websocket
 server: example.com:443
 proxy:
   listen: 127.0.0.1:1080
   auth: your_password
   mode: websocket
-  path: /fly
+  path: /fly # 服务端 websocket.path

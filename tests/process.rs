@@ -137,7 +137,7 @@ fn shuttle_binary_runs_proxy_and_tunnel() {
 
     for (mode, file) in [("server", "server.yaml"), ("client", "client.yaml")] {
         let ok = Command::new(env!("CARGO_BIN_EXE_shuttle"))
-            .args(["check", mode, "-c", file])
+            .args([mode, file, "--check"])
             .current_dir(dir.path())
             .status()
             .unwrap()
@@ -145,11 +145,11 @@ fn shuttle_binary_runs_proxy_and_tunnel() {
         assert!(ok, "check {mode}");
     }
 
-    let _server = shuttle(&["server", "-c", "server.yaml"], dir.path());
+    let _server = shuttle(&["server"], dir.path());
     eventually("server up", || {
         TcpStream::connect(("127.0.0.1", server_port)).map(drop)
     });
-    let _client = shuttle(&["client", "-c", "client.yaml"], dir.path());
+    let _client = shuttle(&["client"], dir.path());
 
     eventually("tunnel", || {
         echo_round_trip(
@@ -174,7 +174,7 @@ fn invalid_config_is_rejected() {
     )
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_shuttle"))
-        .args(["check", "client", "-c", "bad.yaml"])
+        .args(["client", "bad.yaml", "--check"])
         .current_dir(dir.path())
         .output()
         .unwrap();

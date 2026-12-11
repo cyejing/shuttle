@@ -1,10 +1,7 @@
-# Hysteria 2（QUIC）：服务端需开启 hysteria2
-server: example.com:443
-# obfs: # 服务端开启 Salamander 时必须一致
-#   type: salamander
-#   salamander:
-#     password: your_obfs_password
+# Hysteria 2 客户端（QUIC/UDP）：服务端需要配置 hysteria2
+server: example.com:443 # 服务端 hysteria2.listen 的端口
 proxy:
   listen: 127.0.0.1:1080
   auth: your_password
   mode: hysteria2
+  # obfs: your_obfs_password # 服务端 hysteria2.obfs 设置了混淆密码时填同一个

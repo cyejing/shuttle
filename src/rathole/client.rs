@@ -95,7 +95,7 @@ async fn run_service(dialer: TlsDialer, service: Arc<Service>) {
         let mut registered = false;
         match control_session(&dialer, &service, &mut registered).await {
             Ok(()) => info!("rathole control channel closed"),
-            Err(e) => warn!("rathole control channel failed: {e:#}"),
+            Err(e) => warn!(error = %format_args!("{e:#}"), "rathole control channel failed"),
         }
         if registered && started.elapsed() >= STABLE_SESSION {
             backoff = MIN_BACKOFF;
@@ -170,7 +170,7 @@ async fn control_session(
                 channels.spawn(
                     async move {
                         if let Err(e) = data_channel(&dialer, &service).await {
-                            debug!("rathole extra data channel failed: {e:#}");
+                            debug!(error = %format_args!("{e:#}"), "rathole extra data channel failed");
                         }
                     }
                     .in_current_span(),
@@ -189,7 +189,7 @@ async fn pooled_channel(dialer: TlsDialer, service: Arc<Service>) {
         match data_channel(&dialer, &service).await {
             Ok(()) => backoff = MIN_BACKOFF,
             Err(e) => {
-                debug!("rathole data channel failed: {e:#}");
+                debug!(error = %format_args!("{e:#}"), "rathole data channel failed");
                 tokio::time::sleep(backoff).await;
                 backoff = (backoff * 2).min(MAX_BACKOFF);
             }
@@ -211,7 +211,7 @@ async fn data_channel(dialer: &TlsDialer, service: &Service) -> anyhow::Result<(
         DataChannelCmd::StartUdp => tokio::spawn(
             async move {
                 if let Err(e) = udp_channel(channel, &local).await {
-                    debug!("rathole udp forwarding ended: {e:#}");
+                    debug!(error = %format_args!("{e:#}"), "rathole udp forwarding end");
                 }
             }
             .in_current_span(),
@@ -224,13 +224,13 @@ async fn tcp_channel(mut channel: Box<dyn AsyncStream>, local_addr: String) {
     let local = timeout(CONNECT_TIMEOUT, TcpStream::connect(&local_addr)).await;
     let mut local = match local {
         Ok(Ok(s)) => s,
-        Ok(Err(e)) => return warn!(local = %local_addr, "rathole connect local failed: {e}"),
+        Ok(Err(e)) => return warn!(local = %local_addr, error = %e, "rathole connect local failed"),
         Err(_) => return warn!(local = %local_addr, "rathole connect local timeout"),
     };
     let _ = local.set_nodelay(true);
     match relay(&mut channel, &mut local, None).await {
         Ok((up, down)) => debug!(up, down, "rathole tcp forwarding closed"),
-        Err(e) => debug!("rathole tcp forwarding closed: {e}"),
+        Err(e) => debug!(error = %e, "rathole tcp forwarding closed"),
     }
     let _ = local.shutdown().await;
 }
@@ -296,7 +296,7 @@ async fn udp_channel(channel: Box<dyn AsyncStream>, local_addr: &str) -> anyhow:
             }
             if let Some(s) = sessions.get(&visitor) {
                 if let Err(e) = s.socket.send(&packet.data).await {
-                    debug!(%visitor, "rathole udp send to local failed: {e}");
+                    debug!(%visitor, error = %e, "rathole udp send to local failed");
                 }
             }
         }

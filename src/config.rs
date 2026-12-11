@@ -17,7 +17,7 @@ pub struct ClientConfig {
 }
 
 impl ClientConfig {
-    pub const DEFAULT_PATHS: &'static [&'static str] = &["client.yaml", "examples/client.yaml"];
+    pub const DEFAULT_PATHS: &'static [&'static str] = &["client.yaml"];
 
     pub fn load(path: Option<&Path>) -> anyhow::Result<Self> {
         let (config, path): (Self, PathBuf) = load_yaml(path, Self::DEFAULT_PATHS)?;
@@ -48,7 +48,7 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
-    pub const DEFAULT_PATHS: &'static [&'static str] = &["server.yaml", "examples/server.yaml"];
+    pub const DEFAULT_PATHS: &'static [&'static str] = &["server.yaml"];
 
     pub fn load(path: Option<&Path>) -> anyhow::Result<Self> {
         let (config, path): (Self, PathBuf) = load_yaml(path, Self::DEFAULT_PATHS)?;

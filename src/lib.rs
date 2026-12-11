@@ -7,10 +7,10 @@
 pub mod config;
 pub mod rathole;
 
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use anyhow::Context as _;
-use borer_cli::{ProxyHandle, ServerHandle};
+use borer_cli::{ProxyHandle, RunArgs, ServerHandle};
 use clap::{Parser, Subcommand};
 
 use crate::{
@@ -23,29 +23,14 @@ use crate::{
 pub struct Args {
     #[command(subcommand)]
     pub mode: Mode,
-
-    /// Config file (default: `client.yaml`/`server.yaml`, then `examples/…`).
-    #[arg(short = 'c', long, global = true)]
-    pub config: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, Copy, Subcommand)]
+#[derive(Debug, Clone, Subcommand)]
 pub enum Mode {
     /// Run the proxy server (and the NAT traversal server if configured).
-    Server,
+    Server(RunArgs),
     /// Run the local proxy and/or NAT traversal client.
-    Client,
-    /// Validate the config file and exit.
-    Check {
-        #[command(subcommand)]
-        target: CheckTarget,
-    },
-}
-
-#[derive(Debug, Clone, Copy, Subcommand)]
-pub enum CheckTarget {
-    Server,
-    Client,
+    Client(RunArgs),
 }
 
 /// Running server; stops when dropped.
@@ -91,27 +76,24 @@ pub async fn start_client(config: &ClientConfig) -> anyhow::Result<Client> {
 /// Run until Ctrl-C (or SIGTERM on unix).
 pub async fn run(args: Args) -> anyhow::Result<()> {
     borer_core::transport::tls::install_default_crypto_provider();
-    let path = args.config.as_deref();
     match args.mode {
-        Mode::Server => {
-            let config = ServerConfig::load(path)?;
+        Mode::Server(run) => {
+            let config = ServerConfig::load(run.config())?;
+            if run.check {
+                return borer_cli::config_ok();
+            }
             borer_cli::log::setup_log(&config.borer.logs).context("initialize logging failed")?;
             let _server = start_server(&config).await?;
             borer_cli::shutdown_signal().await
         }
-        Mode::Client => {
-            let config = ClientConfig::load(path)?;
+        Mode::Client(run) => {
+            let config = ClientConfig::load(run.config())?;
+            if run.check {
+                return borer_cli::config_ok();
+            }
             borer_cli::log::setup_log(&config.borer.logs).context("initialize logging failed")?;
             let _client = start_client(&config).await?;
             borer_cli::shutdown_signal().await
-        }
-        Mode::Check { target } => {
-            match target {
-                CheckTarget::Server => drop(ServerConfig::load(path)?),
-                CheckTarget::Client => drop(ClientConfig::load(path)?),
-            }
-            println!("config ok");
-            Ok(())
         }
     }
 }

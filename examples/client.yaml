@@ -1,39 +1,29 @@
-# shuttle 客户端完整配置：本地 socks5/http 代理，可同时开启内网穿透。
-# 带“可选”的项可以删除；连接超时、心跳、重连退避是内置默认值。
+# shuttle 客户端配置：在本机开一个 socks5/http 代理，流量经服务端加密转发。
+# 启动：./shuttle client（读取当前目录的 client.yaml），或 ./shuttle client 路径/client.yaml
+# 然后把浏览器或系统代理设为 127.0.0.1:1080（socks5 或 http 都可以）。
 
-logs: logs # 日志目录
+server: example.com:443 # 服务端的域名（或 IP）和端口
 
-server: example.com:443 # 服务端 host:port，代理和内网穿透共用
+proxy:
+  listen: 127.0.0.1:1080 # 本机代理端口，socks5 和 http 共用
+  auth: your_password # 服务端 auth.password
+  mode: trojan # trojan（默认）| websocket | hysteria2，见 client-ws.yaml、client-hy2.yaml
 
-tls:
-  insecure: false # 跳过证书校验；自签证书时改为 true，或用 ca / pin_sha256
-  # sni: example.com # 可选 SNI，默认取 server 的主机名
-  # ca: /etc/shuttle/ca.pem # 可选 自定义 CA
-  # pin_sha256: "..." # 可选 固定服务端证书指纹（DER 的 SHA-256）
+# ---------------------------------------------------------------- 可选
 
-# obfs: # 可选 仅 hysteria2：与服务端 Salamander 混淆一致
-#   type: salamander
-#   salamander:
-#     password: your_obfs_password
+# tls:
+#   insecure: true # 服务端用自签证书时打开（跳过证书校验）
+#   sni: example.com # 默认取 server 的域名
 
-proxy: # 可选 本地代理；只做内网穿透时可删除
-  listen: 127.0.0.1:1080 # socks5 和 http 共用一个端口
-  auth: your_password # 服务端 auth.password；userpass 模式填 "user:pass"
-  mode: trojan # trojan | websocket | hysteria2 | direct
-  # path: /fly # mode: websocket 时的请求路径，需与服务端 websocket.path 一致
-  # mux: # 可选 多路复用（sing-box h2mux），trojan/websocket 生效，默认开启
-  #   enabled: true
-  #   padding: true
-  #   max_connections: 4
-  #   min_streams: 4
-  # username: user # 可选 本地代理认证，对局域网开放时务必设置
-  # password: pass
+# proxy: # 上面 proxy 里还可以加这些
+#   socks_user: user # 连接本机代理要输入的账号密码，和服务端无关；
+#   socks_pass: pass # listen 对局域网开放（如 0.0.0.0:1080）时务必设置
+#   mux: {enabled: false} # 多路复用默认开启（trojan、websocket），这样可以关闭
 
-# proxy_list: proxy.txt # 可选 自动学习的“需要代理”地址；写入 *** 表示全部走代理
-# direct_list: direct.txt # 可选 自动学习的“可直连”地址
+# 分流：先尝试直连，连不上的地址改走代理并记住。下面是默认文件名
+# proxy_list: proxy.txt # 走代理的地址；文件里写一行 *** 表示全部走代理
+# direct_list: direct.txt # 可以直连的地址
 
-# rathole: # 可选 内网穿透，见 client-rathole.yaml
-#   services:
-#     ssh:
-#       token: your_ssh_token
-#       local_addr: 127.0.0.1:22
+# logs: logs # 日志目录，默认 logs
+
+# rathole: # 同时做内网穿透，写法见 client-rathole.yaml

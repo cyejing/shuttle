@@ -159,9 +159,7 @@ dependencies = [
 
 [[package]]
 name = "borer-cli"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1945778288a0697cb1833be1e00b816410cf04ccb4627218ff6b598c9415a469"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -185,9 +183,7 @@ dependencies = [
 
 [[package]]
 name = "borer-core"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10608248d11bf00c46824477b0bd7d6d8bedbc8b60a02103d65ddb3426913ac7"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1413,7 +1409,7 @@ checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 
 [[package]]
 name = "shuttle"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "anyhow",
  "async-trait",

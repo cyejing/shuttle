@@ -1,12 +1,19 @@
-# 内网穿透客户端：运行在内网机器上，把本地服务暴露到服务端声明的 bind_addr。
-# 控制通道和数据通道都走 server 的 TLS 端口；TCP/UDP 类型由服务端决定。
+# 内网穿透客户端：运行在内网机器上，把本机服务暴露到服务端的 bind_addr。
+# 不需要开放任何端口，所有连接都由这台机器主动连到服务端。
+# 服务名和 token 与服务端 rathole.services 一致；TCP/UDP 由服务端的 type 决定。
+
 server: example.com:443
+
 rathole:
-  services: # 服务名和 token 必须与服务端一致
+  services:
     ssh:
       token: your_ssh_token
-      local_addr: 127.0.0.1:22 # 被穿透的内网服务
-    # dns:
-    #   token: your_dns_token
-    #   local_addr: 127.0.0.1:53
-# 同时作为代理客户端时，加上 proxy 块即可（见 client.yaml）
+      local_addr: 127.0.0.1:22 # 要暴露的内网服务地址，也可以是内网其他机器，如 192.168.1.10:22
+    # web:
+    #   token: your_web_token
+    #   local_addr: 127.0.0.1:80
+    # wireguard:
+    #   token: your_wg_token
+    #   local_addr: 127.0.0.1:51820
+
+# 这台机器同时要上网代理的话，加上 proxy 块即可（见 client.yaml）

@@ -1,57 +1,60 @@
-# shuttle 服务端完整配置：加密代理（Trojan / WebSocket / Hysteria 2）+ 内网穿透。
-# 带“可选”的块可以整块删除。超时、心跳、出站策略（拒绝代理到内网地址）是内置默认值。
+# shuttle 服务端配置。最少只需要 listen、tls、auth 三项，其余都是可选功能，不用可以整块删除。
+# 启动：./shuttle server（读取当前目录的 server.yaml），或 ./shuttle server 路径/server.yaml
 
-logs: logs # 日志目录，级别用环境变量 RUST_LOG 控制（默认 info）
+listen: 0.0.0.0:443 # 对外的 TCP 端口，代理、WebSocket、内网穿透都用它
 
-listen: 0.0.0.0:443 # TCP 端口：Trojan、WebSocket、内网穿透、伪装网站共用
-
-tls:
-  cert: /etc/shuttle/cert.pem # 推荐使用正式域名证书（如 acme.sh 申请）
+tls: # 证书。正式使用请换成域名证书（如 acme.sh 申请）；测试可用 examples/gen_cert.sh 生成自签证书
+  cert: /etc/shuttle/cert.pem
   key: /etc/shuttle/key.pem
 
 auth:
-  type: password # password | userpass | http | command
-  password: your_password # 修改为复杂密码
-  # userpass: # type: userpass 时使用；客户端 proxy.auth 填 "user:pass"
-  #   alice: pass1
-  # http: # type: http 时使用，兼容 Hysteria 2：POST {"addr","auth","tx"}，返回 {"ok":true,"id":"user"}
-  #   url: http://127.0.0.1:8080/auth
-  # command: /etc/shuttle/auth.sh # type: command 时使用，参数为 addr auth tx；退出码 0 表示通过
+  password: your_password # 代理密码，客户端 proxy.auth 填同一个
 
-# websocket: # 可选 Trojan over WebSocket，与 listen 共用端口
-#   path: /fly
+# ---------------------------------------------------------------- 可选：更多代理方式
 
-# hysteria2: # 可选 Hysteria 2（QUIC/UDP），复用上面的 tls、auth、masquerade
-#   listen: 0.0.0.0:443 # UDP 端口，可与 TCP 端口相同
-#   obfs: # 可选 Salamander 混淆，客户端必须一致
-#     type: salamander
-#     salamander:
-#       password: your_obfs_password
-#   disable_udp: false
+# websocket: # Trojan over WebSocket，可放在 CDN 后面；和 listen 共用端口
+#   path: /fly # 客户端 mode: websocket 时 path 填同一个
 
-# masquerade: # 可选 非代理流量看到的网站；不配置时模仿 nginx 返回 404
-#   type: proxy # 反向代理到一个真实网站
+# hysteria2: # Hysteria 2（基于 QUIC/UDP），弱网下更快；复用上面的 tls 和 auth
+#   listen: 0.0.0.0:443 # UDP 端口，可以和 TCP 端口相同
+#   obfs: your_obfs_password # 可选 混淆密码，客户端 proxy.obfs 填同一个
+
+# ---------------------------------------------------------------- 可选：内网穿透
+
+rathole:
+  services: # 每个服务：服务端声明对外端口，内网客户端声明本地地址，两边的服务名和 token 要一致
+    ssh: # 访问 example.com:2222 = 访问内网机器的 SSH
+      token: your_ssh_token
+      bind_addr: 0.0.0.0:2222
+    # web: # 访问 example.com:8080 = 访问内网的网站
+    #   token: your_web_token
+    #   bind_addr: 0.0.0.0:8080
+    # wireguard: # UDP 服务要写 type: udp
+    #   type: udp
+    #   token: your_wg_token
+    #   bind_addr: 0.0.0.0:51820
+
+# ---------------------------------------------------------------- 可选：其他
+
+# logs: logs # 日志目录，默认 logs；级别用环境变量 RUST_LOG 控制（默认 info）
+
+# masquerade: # 非代理流量（比如用浏览器直接打开）看到的内容；默认是 nginx 的 404 页面
+#   type: proxy # 反向代理一个真实网站
 #   proxy:
 #     url: https://news.ycombinator.com/
 #     rewrite_host: true
-#   # type: file
+#   # type: file # 或者：静态文件目录
 #   # file:
 #   #   dir: /var/www/html
-#   # type: string
-#   # string:
-#   #   content: hello world
-#   #   status_code: 200
 
-rathole: # 可选 内网穿透（参考 https://github.com/rathole-org/rathole）
-  services: # 对外端口在服务端声明；服务名和 token 必须与客户端一致
-    ssh:
-      token: your_ssh_token
-      bind_addr: 0.0.0.0:2222 # 访客访问 example.com:2222 即访问内网机器的 local_addr
-    # dns:
-    #   type: udp # tcp（默认）| udp
-    #   token: your_dns_token
-    #   bind_addr: 0.0.0.0:5353
+# auth: # 多用户：替换上面的 auth；客户端 proxy.auth 填 "用户名:密码"
+#   type: userpass
+#   userpass:
+#     alice: alice_password
+#     bob: bob_password
+#   # 也支持外部认证：type: http（url: http://127.0.0.1:8080/auth，兼容 Hysteria 2）
+#   # 或 type: command（command: /etc/shuttle/auth.sh，退出码 0 表示通过）
 
-# traffic_stats: # 可选 流量统计，单独端口，建议只监听本机
+# traffic_stats: # 按用户统计流量，单独端口，建议只监听本机
 #   listen: 127.0.0.1:8600 # 浏览器打开 http://127.0.0.1:8600/?secret=your_secret
 #   secret: your_secret

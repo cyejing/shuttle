@@ -38,6 +38,7 @@ shuttle/
 │       ├── protocol.rs   # 线上协议：head、控制消息、数据通道命令
 │       ├── server.rs     # TunnelServer：服务监听、控制通道、数据通道池；实现 Inbound
 │       └── client.rs     # TunnelClient：控制通道、心跳超时与指数退避重连、维持数据通道池
+├── docs/development.md   # 开发文档：日志、测试、版本与发布（README 只写用户用法）
 ├── examples/             # 带注释的配置示例（tests 会校验它们都能加载）
 └── tests/
     ├── e2e.rs            # 进程内端到端：TCP/UDP 穿透、错误 token、服务端重启后重连、代理与穿透共用端口
@@ -69,12 +70,12 @@ TLS 握手后读取开头的字节来判断：
 ```bash
 make check          # cargo check + fmt --check + clippy -D warnings
 cargo test          # 单元测试 + e2e
-./target/debug/shuttle check server -c examples/server.yaml   # 校验配置
+./target/debug/shuttle server examples/server.yaml --check   # 校验配置（默认读当前目录 server.yaml/client.yaml）
 ```
 
 - 错误处理用 `anyhow`，返回 `Result`，不要 `unwrap`/`panic`；配置在加载时用 `validate()` 校验并给出具体字段名。配置结构体用 `deny_unknown_fields`，拼错的字段会报错。
 - 配置保持简约：超时、心跳、池大小等用内置默认值，不要新增配置项。
-- 日志用 `tracing`，连接级日志放在 `conn{id, peer}` 或 `rathole{service}` span 里；正常断开记 debug，需要用户处理的记 warn。
+- 日志用 `tracing` 结构化字段：消息是小写、以协议名开头的固定短语（如 `"hysteria2 connect"`），变量放字段（`target`、`error`、`up`/`down` 等，错误链用 `error = %format_args!("{e:#}")`），不要把变量拼进消息。连接级日志放在 `conn{id, peer}` 或 `rathole{service}` span 里，不要重复记录 span 已有的字段；正常断开记 debug，需要用户处理的记 warn。
 - 改了配置格式要同步 `examples/`，`config::tests::shipped_examples_are_valid` 会校验示例。
 - borer-core 的集成测试在 `../borer-core/tests/server.rs`，borer-cli 的在 `../borer-cli/tests/app.rs`。
 
