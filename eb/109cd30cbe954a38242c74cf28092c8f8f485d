@@ -1,0 +1,51 @@
+CLAUDE.md
+  s_1e691126f07ac0::t_db97cbc5fd44b4 41,73,78
+Cargo.lock
+  s_1e691126f07ac0::t_30a3903078f653 162,186,1412
+Cargo.toml
+  s_1e691126f07ac0::t_a25aa065a2e744 3,8,10,24-27
+README.md
+  s_1e691126f07ac0::t_0b1e3e7a759035 4,6-7,9,11,13,15,17,21-29,32-33,41-57,59,61,63-65,70-72,75-76,83,86,88,90,93-96,99,101,103,105,107-112
+docs/development.md
+  s_1e691126f07ac0::t_e01ce8059f68a9 1-59
+examples/client-hy2.yaml
+  s_1e691126f07ac0::t_84a4510780e209 1-2,7
+examples/client-rathole.yaml
+  s_1e691126f07ac0::t_f0d692b6a1d765 1-4,6,8,11-19
+examples/client-ws.yaml
+  s_1e691126f07ac0::t_9bb9c9ab51c0db 1,7
+examples/client.yaml
+  s_1e691126f07ac0::t_01778a0f532c77 1-29
+examples/server.yaml
+  s_1e691126f07ac0::t_d6b674af1d37ce 1-2,4,6-7,11-42,46,50-58
+examples/systemd/client.service
+  s_1e691126f07ac0::t_92e6c46d79bd40 10-11
+examples/systemd/server.service
+  s_1e691126f07ac0::t_db528f1bfa434b 10-11
+src/config.rs
+  s_1e691126f07ac0::t_7f3fe470b0130a 20,51
+src/lib.rs
+  s_1e691126f07ac0::t_0e37ea14afc23e 10,13,28,31,33,80-84,89-93
+src/rathole/client.rs
+  s_1e691126f07ac0::t_f9d1d27477e007 98,173,192,214,227,233,299
+src/rathole/server.rs
+  s_1e691126f07ac0::t_f24647f3df5964 106-108,194,208,253,265,269,275,298,305,338,356,370,378
+tests/process.rs
+  s_1e691126f07ac0::t_049029fbfc442c 140,148,152,177
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8-2612110018.113",
+  "base_commit_sha": "eb109cd30cbe954a38242c74cf28092c8f8f485d",
+  "prompts": {},
+  "sessions": {
+    "s_1e691126f07ac0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_1e691126f07ac0",
+        "model": "unknown"
+      },
+      "human_author": "chenyejing <chenyejing@didiglobal.com>"
+    }
+  }
+}
