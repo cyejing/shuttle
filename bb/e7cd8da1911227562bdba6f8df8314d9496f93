@@ -1,0 +1,25 @@
+CLAUDE.md
+  s_72126f19e8ebb0::t_9f3402dd5b5631 7
+Cargo.lock
+  s_72126f19e8ebb0::t_7134e3f709651d 162,186,216,1412
+Cargo.toml
+  s_72126f19e8ebb0::t_c1e430185775e6 3,8,10,24-27
+README.md
+  s_72126f19e8ebb0::t_1557f095da39af 128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8-2612110018.113",
+  "base_commit_sha": "bbe7cd8da1911227562bdba6f8df8314d9496f93",
+  "prompts": {},
+  "sessions": {
+    "s_72126f19e8ebb0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_72126f19e8ebb0",
+        "model": "unknown"
+      },
+      "human_author": "chenyejing <chenyejing@didiglobal.com>"
+    }
+  }
+}
