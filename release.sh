@@ -319,6 +319,7 @@ cmd_patch() {
     deps=$(local_deps)
     if [ -z "$deps" ]; then
         info "$NAME 没有本地依赖"
+        refresh_lock
         return 0
     fi
     for d in $deps; do
