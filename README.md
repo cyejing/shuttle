@@ -125,7 +125,7 @@ rathole:
 | 客户端 | 可用的协议 |
 |---|---|
 | sing-box | trojan、trojan + ws（含 early data）、trojan + multiplex（h2mux）、hysteria2（含 salamander） |
-| Shadowrocket | trojan、trojan + ws、hysteria2（含 salamander） |
+| Shadowrocket | trojan、trojan + ws、trojan + 多路复用（Trojan-Go mux）、hysteria2（含 salamander） |
 
 ## 日志
 

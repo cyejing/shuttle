@@ -4,7 +4,7 @@
 
 Shuttle 是用 Rust 编写的加密代理和内网穿透工具：
 
-- **加密上网**：Trojan（可选 sing-box 兼容的 h2mux 多路复用）、Trojan over WebSocket、Hysteria 2。本地提供 socks5/http 代理，支持 TCP 和 UDP。
+- **加密上网**：Trojan（可选 sing-box 兼容的 h2mux 多路复用；服务端也接受 sing-mux smux 和 Trojan-Go mux，后者是 Shadowrocket 的多路复用）、Trojan over WebSocket、Hysteria 2。本地提供 socks5/http 代理，支持 TCP 和 UDP。
 - **内网穿透**：参考 [rathole](https://github.com/rathole-org/rathole)，按服务名配置，支持 TCP 和 UDP，预建数据通道池，有心跳和断线重连。
 - 代理、WebSocket 和内网穿透共用服务端的同一个 TLS 端口；未认证的流量看到 nginx 的 404 页面。
 

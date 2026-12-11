@@ -159,9 +159,7 @@ dependencies = [
 
 [[package]]
 name = "borer-cli"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84c30711594a456acf6c840131d3b8f0d1da3b0f08dfdc6b36c5200a886d3285"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -185,9 +183,7 @@ dependencies = [
 
 [[package]]
 name = "borer-core"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3fbe0087546a60da44e0d986fccedd5c8a0a05579829b1be9a0ccd670ae13fb7"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -217,6 +213,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "tokio-util",
  "tracing",
  "uuid",
  "webpki-roots 0.26.11",
@@ -1412,7 +1409,7 @@ checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 
 [[package]]
 name = "shuttle"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
