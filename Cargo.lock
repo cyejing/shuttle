@@ -160,6 +160,8 @@ dependencies = [
 [[package]]
 name = "borer-cli"
 version = "0.9.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13438cfaef382ac991692faa7ab5158ba5425c436fad9c87c9da741f305ff098"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -184,6 +186,8 @@ dependencies = [
 [[package]]
 name = "borer-core"
 version = "0.9.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c99f8df516c230b1b13fe04abd1bceef1967f364caa32f87fec0ebc3e4c67f9b"
 dependencies = [
  "anyhow",
  "async-trait",
