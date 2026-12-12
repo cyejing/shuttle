@@ -90,6 +90,7 @@ cargo test          # 单元测试 + e2e
 - `make status`：版本和依赖来源。`DRY_RUN=1` 演练，`YES=1` 跳过确认。
 
 依赖改回版本号要求该版本已在 crates.io，所以发版顺序是 borer-core → borer-cli → shuttle。
+borer-core 和 borer-cli 的版本号保持一致：任何一个要发新版本时两个一起升到同一个版本号并一起发布，即使其中一个没有改动；shuttle 单独编号。默认只升 patch 号。
 
 推送 `v*` tag 触发 `release-build` 构建二进制（shuttle 和 borer-cli 都是）。CI 只检出当前仓库，依赖来自 crates.io，
 所以推送的 `Cargo.toml` 不能有 `[patch.crates-io]`；工具链固定 1.86.0（`rust-toolchain` 和 workflow 两处）。
