@@ -1,0 +1,19 @@
+CLAUDE.md
+  s_65268196b3d5c0::t_a588d63bbb8071 93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8-2612110018.113",
+  "base_commit_sha": "6da1c75c5101f140f093633bfbe911d6cda643dd",
+  "prompts": {},
+  "sessions": {
+    "s_65268196b3d5c0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_65268196b3d5c0",
+        "model": "unknown"
+      },
+      "human_author": "chenyejing <chenyejing@didiglobal.com>"
+    }
+  }
+}
