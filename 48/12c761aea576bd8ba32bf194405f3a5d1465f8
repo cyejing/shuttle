@@ -1,0 +1,21 @@
+Cargo.lock
+  s_0983a52681ce38::t_393110ecc01c9d 162,186,1412
+Cargo.toml
+  s_0983a52681ce38::t_a3fbd9c7a0fc0e 3,8,10,24-27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8-2612110018.113",
+  "base_commit_sha": "4812c761aea576bd8ba32bf194405f3a5d1465f8",
+  "prompts": {},
+  "sessions": {
+    "s_0983a52681ce38": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_0983a52681ce38",
+        "model": "unknown"
+      },
+      "human_author": "chenyejing <chenyejing@didiglobal.com>"
+    }
+  }
+}
