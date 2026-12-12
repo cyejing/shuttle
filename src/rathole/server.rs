@@ -98,13 +98,13 @@ impl ServiceState {
                 }
             };
             if !is_alive(&mut channel) {
-                debug!("skipping closed data channel");
+                debug!("[rathole] skip closed data channel");
                 continue;
             }
             match cmd.write_to(&mut channel).await {
                 Ok(()) => return Ok(channel),
                 Err(e) => {
-                    debug!(error = %format_args!("{e:#}"), "rathole skip broken data channel")
+                    debug!(error = %format_args!("{e:#}"), "[rathole] skip broken data channel")
                 }
             }
         }
@@ -159,14 +159,14 @@ impl TunnelServer {
                     let listener = TcpListener::bind(&service.addr)
                         .await
                         .with_context(bind_failed)?;
-                    info!(service = %service.name, bind = %listener.local_addr()?, "rathole tcp service up");
+                    info!(service = %service.name, bind = %listener.local_addr()?, "[rathole/tcp] service up");
                     tokio::spawn(serve_tcp(listener, state.clone()).instrument(span))
                 }
                 ServiceType::Udp => {
                     let socket = UdpSocket::bind(&service.addr)
                         .await
                         .with_context(bind_failed)?;
-                    info!(service = %service.name, bind = %socket.local_addr()?, "rathole udp service up");
+                    info!(service = %service.name, bind = %socket.local_addr()?, "[rathole/udp] service up");
                     tokio::spawn(serve_udp(Arc::new(socket), state.clone()).instrument(span))
                 }
             };
@@ -205,7 +205,7 @@ async fn serve_control(state: Arc<ServiceState>, stream: Channel) -> anyhow::Res
             message: "replaced by a new client".into(),
         });
     }
-    info!("rathole client connected");
+    info!("[rathole] client connected");
 
     let (mut reader, mut writer) = tokio::io::split(stream);
     ControlMsg::Hello {
@@ -250,7 +250,7 @@ async fn serve_control(state: Arc<ServiceState>, stream: Channel) -> anyhow::Res
             *current = None;
         }
     }
-    info!("rathole client disconnected");
+    info!("[rathole] client disconnected");
     result
 }
 
@@ -272,7 +272,7 @@ impl Inbound for TunnelInbound {
             bail!("unknown rathole head");
         };
         if state.pool_tx.try_send(stream).is_err() {
-            debug!(service = %state.service.name, "rathole data channel pool full, drop channel");
+            debug!(service = %state.service.name, "[rathole] data channel pool full, drop channel");
         }
         Ok(())
     }
@@ -283,7 +283,7 @@ async fn serve_tcp(listener: TcpListener, state: Arc<ServiceState>) {
         let (mut visitor, peer) = match listener.accept().await {
             Ok(v) => v,
             Err(e) => {
-                warn!(error = %e, "rathole accept failed");
+                warn!(error = %e, "[rathole] accept failed");
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
             }
@@ -295,14 +295,14 @@ async fn serve_tcp(listener: TcpListener, state: Arc<ServiceState>) {
                 let mut channel = match state.take_channel(DataChannelCmd::StartTcp).await {
                     Ok(c) => c,
                     Err(e) => {
-                        warn!(error = %format_args!("{e:#}"), "rathole visitor rejected");
+                        warn!(error = %format_args!("{e:#}"), "[rathole/tcp] visitor rejected");
                         return;
                     }
                 };
-                debug!("rathole visitor connected");
+                debug!("[rathole/tcp] visitor connected");
                 match relay(&mut visitor, &mut channel, None).await {
-                    Ok((up, down)) => debug!(up, down, "rathole visitor closed"),
-                    Err(e) => debug!(error = %e, "rathole visitor closed"),
+                    Ok((up, down)) => debug!(up, down, "[rathole/tcp] visitor closed"),
+                    Err(e) => debug!(error = %e, "[rathole/tcp] visitor closed"),
                 }
             }
             .instrument(info_span!("visitor", %peer)),
@@ -319,7 +319,7 @@ async fn serve_udp(socket: Arc<UdpSocket>, state: Arc<ServiceState>) {
         let (n, from) = match socket.recv_from(&mut buf).await {
             Ok(v) => v,
             Err(e) => {
-                debug!(error = %e, "rathole udp recv failed");
+                debug!(error = %e, "[rathole/udp] recv failed");
                 continue;
             }
         };
@@ -332,10 +332,10 @@ async fn serve_udp(socket: Arc<UdpSocket>, state: Arc<ServiceState>) {
                     let (r, w) = tokio::io::split(stream);
                     let task = tokio::spawn(udp_downstream(r, socket.clone()).in_current_span());
                     channel = Some((w, task));
-                    info!("rathole udp data channel ready");
+                    info!("[rathole/udp] data channel ready");
                 }
                 Err(e) => {
-                    debug!(peer = %from, error = %format_args!("{e:#}"), "rathole udp packet dropped");
+                    debug!(peer = %from, error = %format_args!("{e:#}"), "[rathole/udp] packet dropped");
                     continue;
                 }
             }
@@ -353,7 +353,7 @@ async fn serve_udp(socket: Arc<UdpSocket>, state: Arc<ServiceState>) {
             anyhow::Ok(())
         };
         if let Err(e) = sent.await {
-            debug!(error = %format_args!("{e:#}"), "rathole udp data channel broken");
+            debug!(error = %format_args!("{e:#}"), "[rathole/udp] data channel broken");
             if let Some((_, task)) = channel.take() {
                 task.abort();
             }
@@ -367,7 +367,7 @@ async fn udp_downstream(mut reader: ReadHalf<Channel>, socket: Arc<UdpSocket>) {
             Ok(Some(p)) => p,
             Ok(None) => return,
             Err(e) => {
-                debug!(error = %format_args!("{e:#}"), "rathole udp data channel read failed");
+                debug!(error = %format_args!("{e:#}"), "[rathole/udp] data channel read failed");
                 return;
             }
         };
@@ -375,7 +375,7 @@ async fn udp_downstream(mut reader: ReadHalf<Channel>, socket: Arc<UdpSocket>) {
             continue;
         };
         if let Err(e) = socket.send_to(&packet.data, visitor).await {
-            debug!(%visitor, error = %e, "rathole udp send failed");
+            debug!(%visitor, error = %e, "[rathole/udp] send failed");
         }
     }
 }

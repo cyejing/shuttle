@@ -5,13 +5,19 @@
 ## 日志
 
 日志同时写到终端和 `logs` 目录（`app.log`，以及只记录告警和错误的 `error.log`），按天和按大小滚动。
-级别用 `RUST_LOG` 控制，例如 `RUST_LOG=debug ./shuttle server`。日志格式为 `时间 级别 span: 消息 字段=值`，例如：
+级别用 `RUST_LOG` 控制，例如 `RUST_LOG=debug ./shuttle server`。没设 `RUST_LOG` 时 rustls 只记录错误，扫描器发来的畸形握手（比如把 IP 当 SNI）不会刷告警。
+
+日志格式为 `时间 级别 span: [标签] 消息 字段=值`，例如：
 
 ```text
-2026-12-11T17:28:15.983+0800  INFO conn{id=95e967b03466d2f6 peer=1.2.3.4:55785}: hysteria2 connect target=github.com:443
+INFO conn{id=95e967b03466d2f6 peer=1.2.3.4:55785 user=macbook}: [trojan/mux/tcp] connect github.com:443
+INFO conn{id=bfc28b8f12583bb1 peer=127.0.0.1:62543}: [proxy/trojan/websocket/mux] connect github.com:443
+INFO rathole{service=ssh}:visitor{peer=1.2.3.4:6000}: [rathole/tcp] visitor connected
 ```
 
-每条连接的日志都带 `conn{id=… peer=…}`，内网穿透的日志带 `rathole{service=…}`。
+- 标签是 `协议/传输/类型`。服务端有 `trojan`、`trojan/websocket`、`trojan/mux`（sing-box h2mux/smux 和 shuttle 客户端）、`trojan-go/mux`（Shadowrocket）、`hysteria2`，后面再跟 `/tcp` 或 `/udp`。客户端有 `direct` 和 `proxy/…`，其他还有 `local`（本地 socks/http 入口）、`socks`、`http`、`nginx`（伪装）、`list`、`auth`、`stats`、`rathole`。
+- 每条连接的日志都带 `conn{id=… peer=…}`。认证后加上 `user`，只有 `auth.type` 是 `userpass`、`http` 或 `command` 时才会出现；单一 `password` 的用户 id 是哈希，不会记录。给每台设备配不同的用户名，就能从日志看出是哪台设备。
+- 内网穿透的日志带 `rathole{service=…}`。
 
 ## 开发
 

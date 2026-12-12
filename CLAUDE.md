@@ -75,7 +75,7 @@ cargo test          # 单元测试 + e2e
 
 - 错误处理用 `anyhow`，返回 `Result`，不要 `unwrap`/`panic`；配置在加载时用 `validate()` 校验并给出具体字段名。配置结构体用 `deny_unknown_fields`，拼错的字段会报错。
 - 配置保持简约：超时、心跳、池大小等用内置默认值，不要新增配置项。
-- 日志用 `tracing` 结构化字段：消息是小写、以协议名开头的固定短语（如 `"hysteria2 connect"`），变量放字段（`target`、`error`、`up`/`down` 等，错误链用 `error = %format_args!("{e:#}")`），不要把变量拼进消息。连接级日志放在 `conn{id, peer}` 或 `rathole{service}` span 里，不要重复记录 span 已有的字段；正常断开记 debug，需要用户处理的记 warn。
+- 日志用 `tracing`，消息格式是 `[协议/传输/类型] 小写短语 目标地址`，例如 `"[trojan/mux/tcp] connect {addr}"`、`"[proxy/hysteria2] connect {addr}"`。目标地址直接写进消息，其余变量放字段（`error`、`up`/`down` 等，错误链用 `error = %format_args!("{e:#}")`）。标签的完整列表见 `docs/development.md`；服务端传输层往下传 `proto` 字符串来拼标签。连接级日志放在 `conn{id, peer, user}` 或 `rathole{service}` span 里（`user` 由 `borer_core::auth::record_user` 在认证后写入），不要重复记录 span 已有的字段；正常断开记 debug，需要用户处理的记 warn。
 - 改了配置格式要同步 `examples/`，`config::tests::shipped_examples_are_valid` 会校验示例。
 - borer-core 的集成测试在 `../borer-core/tests/server.rs`，borer-cli 的在 `../borer-cli/tests/app.rs`。
 
