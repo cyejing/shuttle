@@ -1,11 +1,11 @@
 # shuttle 服务端配置。最少只需要 listen、tls、auth 三项，其余都是可选功能，不用可以整块删除。
 # 启动：./shuttle server（读取当前目录的 server.yaml），或 ./shuttle server 路径/server.yaml
 
-listen: 0.0.0.0:443 # 对外的 TCP 端口，代理、WebSocket、内网穿透都用它
+listen: 0.0.0.0:8443 # 对外的 TCP 端口，代理、WebSocket、内网穿透都用它
 
 tls: # 证书。正式使用请换成域名证书（如 acme.sh 申请）；测试可用 examples/gen_cert.sh 生成自签证书
-  cert: /etc/shuttle/cert.pem
-  key: /etc/shuttle/key.pem
+  cert: ./examples/server.crt
+  key: ./examples/server.key
 
 auth:
   password: your_password # 代理密码，客户端 proxy.auth 填同一个

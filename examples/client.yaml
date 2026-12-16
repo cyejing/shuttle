@@ -2,7 +2,10 @@
 # 启动：./shuttle client（读取当前目录的 client.yaml），或 ./shuttle client 路径/client.yaml
 # 然后把浏览器或系统代理设为 127.0.0.1:1080（socks5 或 http 都可以）。
 
-server: example.com:443 # 服务端的域名（或 IP）和端口
+server: 127.0.0.1:8443 # 服务端的域名（或 IP）和端口
+
+tls:
+  insecure: true # 服务端用自签证书时打开（跳过证书校验）
 
 proxy:
   listen: 127.0.0.1:1080 # 本机代理端口，socks5 和 http 共用
@@ -11,8 +14,6 @@ proxy:
 
 # ---------------------------------------------------------------- 可选
 
-# tls:
-#   insecure: true # 服务端用自签证书时打开（跳过证书校验）
 #   sni: example.com # 默认取 server 的域名
 
 # proxy: # 上面 proxy 里还可以加这些
@@ -26,4 +27,9 @@ proxy:
 
 # logs: logs # 日志目录，默认 logs
 
-# rathole: # 同时做内网穿透，写法见 client-rathole.yaml
+rathole: # 同时做内网穿透，写法见 client-rathole.yaml
+  services:
+    ssh:
+      token: your_ssh_token
+      local_addr: 127.0.0.1:22 # 要暴露的内网服务地址，也可以是内网其他机器，如 192.168.1.10:22
+
